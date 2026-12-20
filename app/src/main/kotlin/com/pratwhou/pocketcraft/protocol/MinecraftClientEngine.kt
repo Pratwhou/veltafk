@@ -47,9 +47,11 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ChatVisibility
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ParticleStatus
 import org.geysermc.mcprotocollib.protocol.data.game.setting.SkinPart
+import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundPingPacket
 import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundClientInformationPacket
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundCustomPayloadPacket
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundPongPacket
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundFinishConfigurationPacket
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundSelectKnownPacks
@@ -378,6 +380,13 @@ class MinecraftClientEngine(
 
     private fun handlePacket(sess: Session, packet: Packet, username: String) {
         when (packet) {
+            is ClientboundPingPacket -> {
+                try {
+                    sess.send(ServerboundPongPacket(packet.id))
+                } catch (_: Throwable) {
+                }
+            }
+
             is ClientboundSelectKnownPacks -> {
                 log("PKT", "Config: SelectKnownPacks (${packet.knownPacks.size}) -> sending vanilla brand + info + ack")
                 try {
