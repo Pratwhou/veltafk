@@ -24,6 +24,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.TranslatableComponent
@@ -33,18 +34,28 @@ import org.geysermc.mcprotocollib.auth.GameProfile
 import org.geysermc.mcprotocollib.network.BuiltinFlags
 import org.geysermc.mcprotocollib.network.ClientSession
 import org.geysermc.mcprotocollib.network.Session
+import org.geysermc.mcprotocollib.network.event.session.ConnectedEvent
 import org.geysermc.mcprotocollib.network.event.session.DisconnectedEvent
 import org.geysermc.mcprotocollib.network.event.session.SessionAdapter
 import org.geysermc.mcprotocollib.network.factory.ClientNetworkSessionFactory
 import org.geysermc.mcprotocollib.network.packet.Packet
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol
+import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.HandPreference
 import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ChatVisibility
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ParticleStatus
 import org.geysermc.mcprotocollib.protocol.data.game.setting.SkinPart
+import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundResourcePackPushPacket
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundClientInformationPacket
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundCustomPayloadPacket
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket
+import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundFinishConfigurationPacket
+import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundSelectKnownPacks
+import org.geysermc.mcprotocollib.protocol.packet.configuration.serverbound.ServerboundSelectKnownPacks
+import org.geysermc.mcprotocollib.protocol.packet.cookie.clientbound.ClientboundCookieRequestPacket
+import org.geysermc.mcprotocollib.protocol.packet.cookie.serverbound.ServerboundCookieResponsePacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket
@@ -60,11 +71,13 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.C
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundChunkBatchFinishedPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatCommandPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundClientTickEndPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundPlayerLoadedPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundChunkBatchReceivedPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosRotPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerRotPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerStatusOnlyPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSwingPacket
 import java.time.Instant
@@ -112,6 +125,7 @@ class MinecraftClientEngine(
     private var connectJob: Job? = null
     private var antiAfkJob: Job? = null
     private var radarJob: Job? = null
+    private var tickJob: Job? = null
     private var reconnectJob: Job? = null
     private var antiAfkSign = 1f
     @Volatile private var sentPlayerLoaded = false
@@ -238,6 +252,10 @@ class MinecraftClientEngine(
                 session = tcp
 
                 tcp.addListener(object : SessionAdapter() {
+                    override fun connected(event: ConnectedEvent) {
+                        log("NET", "TCP connected — starting Minecraft login & configuration")
+                    }
+
                     override fun packetReceived(session: Session, packet: Packet) {
                         handlePacket(session, packet, auth.username)
                     }
@@ -334,17 +352,80 @@ class MinecraftClientEngine(
                 }
             }
         }
+        tickJob = scope.launch {
+            while (isActive) {
+                delay(250L)
+                val s = session
+                if (s?.isConnected == true && sentPlayerLoaded) {
+                    try {
+                        s.send(ServerboundMovePlayerStatusOnlyPacket(true, false))
+                        s.send(ServerboundClientTickEndPacket.INSTANCE)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
     }
 
     private fun stopLoops() {
         antiAfkJob?.cancel()
         radarJob?.cancel()
+        tickJob?.cancel()
         antiAfkJob = null
         radarJob = null
+        tickJob = null
     }
 
     private fun handlePacket(sess: Session, packet: Packet, username: String) {
         when (packet) {
+            is ClientboundSelectKnownPacks -> {
+                log("PKT", "Config: SelectKnownPacks (${packet.knownPacks.size}) -> sending vanilla brand + info + ack")
+                try {
+                    val brandBytes = byteArrayOf(7, 'v'.code.toByte(), 'a'.code.toByte(), 'n'.code.toByte(), 'i'.code.toByte(), 'l'.code.toByte(), 'l'.code.toByte(), 'a'.code.toByte())
+                    sess.send(ServerboundCustomPayloadPacket(Key.key("minecraft", "brand"), brandBytes))
+                    sess.send(
+                        ServerboundClientInformationPacket(
+                            "en_us",
+                            6,
+                            ChatVisibility.FULL,
+                            true,
+                            SkinPart.VALUES.toList(),
+                            HandPreference.RIGHT_HAND,
+                            false,
+                            true,
+                            ParticleStatus.MINIMAL
+                        )
+                    )
+                    sess.send(ServerboundSelectKnownPacks(emptyList()))
+                } catch (e: Throwable) {
+                    log("WARN", "SelectKnownPacks reply failed: ${e.message}")
+                }
+            }
+
+            is ClientboundResourcePackPushPacket -> {
+                log("PKT", "Config: ResourcePackPush (required=${packet.isRequired}) -> accepting")
+                try {
+                    sess.send(ServerboundResourcePackPacket(packet.id, ResourcePackStatus.ACCEPTED))
+                    sess.send(ServerboundResourcePackPacket(packet.id, ResourcePackStatus.DOWNLOADED))
+                    sess.send(ServerboundResourcePackPacket(packet.id, ResourcePackStatus.SUCCESSFULLY_LOADED))
+                } catch (e: Throwable) {
+                    log("WARN", "ResourcePack reply failed: ${e.message}")
+                }
+            }
+
+            is ClientboundCookieRequestPacket -> {
+                log("PKT", "Config: CookieRequest (${packet.key}) -> sending empty response")
+                try {
+                    sess.send(ServerboundCookieResponsePacket(packet.key, null))
+                } catch (e: Throwable) {
+                    log("WARN", "CookieResponse failed: ${e.message}")
+                }
+            }
+
+            is ClientboundFinishConfigurationPacket -> {
+                log("PKT", "Config finished -> entering PLAY state")
+            }
+
             is ClientboundLoginPacket -> {
                 log("PKT", "ClientboundLoginPacket received — sending client settings")
                 try {
@@ -398,7 +479,8 @@ class MinecraftClientEngine(
                 callbacks.onStats(stats)
                 try {
                     sess.send(ServerboundAcceptTeleportationPacket(packet.id))
-                    sess.send(ServerboundMovePlayerPosRotPacket(true, false, pos.x, pos.y, pos.z, packet.yRot, packet.xRot))
+                    // Vanilla Minecraft ALWAYS sends onGround=false on teleport confirmation (Grim/Paper anti-cheat checks this!)
+                    sess.send(ServerboundMovePlayerPosRotPacket(false, false, pos.x, pos.y, pos.z, packet.yRot, packet.xRot))
                     if (!sentPlayerLoaded) {
                         sentPlayerLoaded = true
                         sess.send(ServerboundPlayerLoadedPacket.INSTANCE)

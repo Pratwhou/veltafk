@@ -424,7 +424,7 @@ private fun ConnectTab(state: PocketCraftUiState) {
     val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("25565") }
+    var port by remember { mutableStateOf("") }
     var edition by remember { mutableStateOf(ServerEdition.JAVA) }
     var accountLabel by remember { mutableStateOf("main-account") }
 
@@ -660,7 +660,7 @@ private fun ConnectTab(state: PocketCraftUiState) {
                         modifier = Modifier.weight(1f),
                         value = port,
                         onValueChange = { port = it.filter(Char::isDigit).take(5) },
-                        label = "Port",
+                        label = if (edition == ServerEdition.JAVA) "Port (optional)" else "Port",
                         placeholder = if (edition == ServerEdition.JAVA) "25565" else "19132",
                         keyboardType = KeyboardType.Number
                     )
