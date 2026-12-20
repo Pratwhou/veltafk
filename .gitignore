@@ -21,7 +21,9 @@ Thumbs.db
 *.jks
 key.properties
 
-# PC Client runtime / auth cache
+# PC Client & License Server runtime / auth cache
 pc/node_modules/
 pc/auth-cache/
 pc/data/
+license-server/node_modules/
+license-server/data/

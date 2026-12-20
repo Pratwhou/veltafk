@@ -14,19 +14,23 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.pratwhou.pocketcraft.BuildConfig
 import com.pratwhou.pocketcraft.MainActivity
 import com.pratwhou.pocketcraft.R
+import com.pratwhou.pocketcraft.auth.LicenseClient
 import com.pratwhou.pocketcraft.auth.MicrosoftAuthClient
 import com.pratwhou.pocketcraft.data.ConfigStore
 import com.pratwhou.pocketcraft.model.AfkSettings
 import com.pratwhou.pocketcraft.model.ChatLine
 import com.pratwhou.pocketcraft.model.ConnectionState
 import com.pratwhou.pocketcraft.model.InventorySlot
+import com.pratwhou.pocketcraft.model.LicenseUiState
 import com.pratwhou.pocketcraft.model.LogEntry
 import com.pratwhou.pocketcraft.model.MsaCodePrompt
 import com.pratwhou.pocketcraft.model.PlayerStats
 import com.pratwhou.pocketcraft.model.PocketCraftUiState
 import com.pratwhou.pocketcraft.model.RadarEntity
+import com.pratwhou.pocketcraft.model.SavedLicense
 import com.pratwhou.pocketcraft.model.ServerEntry
 import com.pratwhou.pocketcraft.protocol.EngineCallbacks
 import com.pratwhou.pocketcraft.protocol.MinecraftClientEngine
@@ -34,10 +38,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -50,9 +56,11 @@ object PocketCraftController {
     @Volatile private var appContext: Context? = null
     @Volatile private var store: ConfigStore? = null
     @Volatile private var authClient: MicrosoftAuthClient? = null
+    @Volatile private var licenseClient: LicenseClient? = null
     @Volatile private var engine: MinecraftClientEngine? = null
     private val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var standaloneAuthJob: Job? = null
+    private var heartbeatJob: Job? = null
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -69,7 +77,33 @@ object PocketCraftController {
             runCatching { crashFile.delete() }
             txt
         } else null
-        _uiState.update { it.copy(config = loadedConfig, username = cachedUsername, lastError = prevCrash) }
+        val savedLic = cfgStore.loadLicense()
+        val licClient = LicenseClient(ctx)
+        licenseClient = licClient
+        val initialLicense = if (savedLic != null && savedLic.key.isNotBlank()) {
+            LicenseUiState(
+                licensed = false,
+                key = savedLic.key,
+                serverUrl = savedLic.serverUrl,
+                lifetime = savedLic.lifetime,
+                expiresAtMs = savedLic.expiresAtMs,
+                durationLabel = savedLic.durationLabel,
+                checking = true
+            )
+        } else {
+            LicenseUiState()
+        }
+        _uiState.update {
+            it.copy(
+                license = initialLicense,
+                config = loadedConfig,
+                username = cachedUsername,
+                lastError = prevCrash
+            )
+        }
+        if (savedLic != null && savedLic.key.isNotBlank()) {
+            activateLicense(savedLic.key, savedLic.serverUrl)
+        }
 
         val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -152,8 +186,127 @@ object PocketCraftController {
         }
     }
 
+    fun activateLicense(keyInput: String, serverUrlInput: String = LicenseClient.DEFAULT_LICENSE_SERVER) {
+        val client = licenseClient ?: return
+        val cleanKey = keyInput.trim().uppercase()
+        val cleanUrl = serverUrlInput.trim().trimEnd('/').ifBlank { LicenseClient.DEFAULT_LICENSE_SERVER }
+        if (cleanKey.isBlank()) {
+            _uiState.update { it.copy(license = it.license.copy(error = "Enter your VeltAFK access key.")) }
+            return
+        }
+        _uiState.update {
+            it.copy(license = it.license.copy(key = cleanKey, serverUrl = cleanUrl, checking = true, error = null))
+        }
+        authScope.launch {
+            val res = client.activate(
+                serverUrl = cleanUrl,
+                key = cleanKey,
+                appVersion = BuildConfig.VERSION_NAME,
+                mcUsername = _uiState.value.username
+            )
+            if (res.valid) {
+                store?.saveLicense(
+                    SavedLicense(
+                        key = res.key,
+                        serverUrl = cleanUrl,
+                        lifetime = res.lifetime,
+                        expiresAtMs = res.expiresAtMs,
+                        durationLabel = res.durationLabel
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        license = LicenseUiState(
+                            licensed = true,
+                            key = res.key,
+                            serverUrl = cleanUrl,
+                            lifetime = res.lifetime,
+                            expiresAtMs = res.expiresAtMs,
+                            durationLabel = res.durationLabel,
+                            checking = false,
+                            error = null
+                        )
+                    )
+                }
+                startLicenseHeartbeat()
+            } else {
+                if (!res.networkError) {
+                    store?.clearLicense()
+                }
+                _uiState.update {
+                    it.copy(
+                        license = it.license.copy(
+                            licensed = false,
+                            checking = false,
+                            error = res.reason ?: "Invalid license key."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun deactivateLicense() {
+        heartbeatJob?.cancel()
+        disconnect()
+        store?.clearLicense()
+        _uiState.update {
+            it.copy(
+                license = LicenseUiState(serverUrl = it.license.serverUrl)
+            )
+        }
+    }
+
+    private fun startLicenseHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = authScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                val cur = _uiState.value
+                val lic = cur.license
+                if (!lic.licensed || lic.key.isBlank()) break
+                val res = licenseClient?.heartbeat(
+                    serverUrl = lic.serverUrl,
+                    key = lic.key,
+                    mcUsername = cur.username,
+                    serverHost = cur.activeServer?.host,
+                    connectionState = cur.connectionState.name
+                ) ?: continue
+                if (res.valid) {
+                    _uiState.update {
+                        it.copy(
+                            license = it.license.copy(
+                                lifetime = res.lifetime,
+                                expiresAtMs = res.expiresAtMs,
+                                durationLabel = res.durationLabel
+                            )
+                        )
+                    }
+                } else if (!res.networkError) {
+                    // Key was revoked or expired by owner — disconnect immediately and lock app!
+                    disconnect()
+                    store?.clearLicense()
+                    _uiState.update {
+                        it.copy(
+                            license = it.license.copy(
+                                licensed = false,
+                                checking = false,
+                                error = res.reason ?: "Your VeltAFK key expired or was revoked."
+                            )
+                        )
+                    }
+                    break
+                }
+            }
+        }
+    }
+
     fun connect(server: ServerEntry, forceFreshAuth: Boolean = false) {
         if (appContext == null) return
+        if (!_uiState.value.license.licensed) {
+            _uiState.update { it.copy(lastError = "Activate a valid VeltAFK key first.") }
+            return
+        }
         val cachedUser = store?.loadAuthToken(server.accountLabel)?.username
         _uiState.update {
             it.copy(

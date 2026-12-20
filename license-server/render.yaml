@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: veltafk-license
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: ADMIN_SECRET
+        value: veltafk-admin-2026

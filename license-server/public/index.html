@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VeltAFK — License Admin Console</title>
+  <style>
+    :root {
+      --bg: #0e0f11;
+      --s1: #15171b;
+      --s2: #1d2026;
+      --line: #262932;
+      --line2: #343844;
+      --ink: #f2f1ee;
+      --sub: #9a9da8;
+      --dim: #646874;
+      --amber: #e5a00d;
+      --green: #34c759;
+      --red: #e5484d;
+      --blue: #5b9bf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+    .mono { font-family: ui-monospace, 'JetBrains Mono', Consolas, monospace; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 18px 60px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 20px;
+      gap: 12px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 8px; background: #121316;
+      border: 1px solid var(--line2); display: grid; place-items: center;
+      font-weight: 800; font-size: 16px; color: var(--ink); position: relative;
+    }
+    .logo::after {
+      content: ''; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--amber); position: absolute; top: 5px;
+    }
+    h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.2px; }
+    .sub { color: var(--sub); font-size: 12px; }
+    .btn {
+      background: #eceae4; color: #0e0f11; border: none; border-radius: 7px;
+      padding: 8px 14px; font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    .btn:hover { opacity: 0.9; }
+    .btn-ghost {
+      background: var(--s2); color: var(--ink); border: 1px solid var(--line2);
+      border-radius: 7px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-weight: 500;
+    }
+    .btn-ghost:hover { border-color: var(--sub); }
+    .btn-danger {
+      background: #261416; color: #fca5a5; border: 1px solid rgba(229,72,77,0.45);
+      border-radius: 7px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+    }
+    .panel {
+      background: var(--s1); border: 1px solid var(--line); border-radius: 10px;
+      padding: 16px; margin-bottom: 16px;
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px; margin-bottom: 16px;
+    }
+    .stat {
+      background: var(--s1); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+    }
+    .stat .k { color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; }
+    .stat .v { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .create-row {
+      display: flex; gap: 10px; flex-wrap: wrap; align-items: end;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { color: var(--sub); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+    input, select {
+      background: var(--bg); color: var(--ink); border: 1px solid var(--line2);
+      border-radius: 7px; padding: 8px 11px; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--ink); }
+    .banner {
+      margin-top: 12px; background: #142419; border: 1px solid rgba(52,199,89,0.4);
+      border-radius: 8px; padding: 10px 14px; display: flex; align-items: center;
+      justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left; color: var(--dim); font-size: 11px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.6px; padding: 10px 8px;
+      border-bottom: 1px solid var(--line);
+    }
+    td { padding: 11px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 5px;
+    }
+    .b-online { background: #142419; color: var(--green); border: 1px solid rgba(52,199,89,0.4); }
+    .b-active { background: #141e2e; color: var(--blue); border: 1px solid rgba(91,155,248,0.4); }
+    .b-unused { background: var(--s2); color: var(--sub); border: 1px solid var(--line2); }
+    .b-expired { background: #261e10; color: var(--amber); border: 1px solid rgba(229,160,13,0.4); }
+    .b-revoked { background: #261416; color: #fca5a5; border: 1px solid rgba(229,72,77,0.4); }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .hidden { display: none !important; }
+    .login-box { max-width: 380px; margin: 120px auto; }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.72);
+      display: grid; place-items: center; z-index: 99; padding: 16px;
+    }
+    .modal {
+      background: var(--s1); border: 1px solid var(--line2); border-radius: 12px;
+      padding: 20px; width: 100%; max-width: 400px;
+    }
+  </style>
+</head>
+<body>
+  <div id="login-view" class="wrap login-box">
+    <div class="panel">
+      <div class="brand" style="margin-bottom: 14px;">
+        <div class="logo">V</div>
+        <div>
+          <h1>VeltAFK Console</h1>
+          <div class="sub">Owner License & User Management</div>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom: 12px;">
+        <label>Admin Password</label>
+        <input id="admin-secret-input" type="password" placeholder="Enter ADMIN_SECRET">
+      </div>
+      <button id="btn-login" class="btn" style="width:100%;">Unlock Console</button>
+      <div id="login-err" class="sub" style="color:#fca5a5;margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <div id="app-view" class="wrap hidden">
+    <header>
+      <div class="brand">
+        <div class="logo">V</div>
+        <div>
+          <h1>VeltAFK License Console</h1>
+          <div class="sub">Live user monitor · Custom duration keys · Instant revoke</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="sync-note" class="sub mono">Auto-refresh: 5s</span>
+        <button id="btn-refresh" class="btn-ghost">Refresh</button>
+        <button id="btn-logout" class="btn-ghost">Lock</button>
+      </div>
+    </header>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Online Now</div><div id="st-online" class="v" style="color:var(--green);">0</div></div>
+      <div class="stat"><div class="k">Active Keys</div><div id="st-active" class="v" style="color:var(--blue);">0</div></div>
+      <div class="stat"><div class="k">Unused Keys</div><div id="st-unused" class="v">0</div></div>
+      <div class="stat"><div class="k">Expired</div><div id="st-expired" class="v" style="color:var(--amber);">0</div></div>
+      <div class="stat"><div class="k">Revoked</div><div id="st-revoked" class="v" style="color:#fca5a5;">0</div></div>
+    </div>
+
+    <div class="panel">
+      <div style="font-weight:600;margin-bottom:10px;">Generate Access Key</div>
+      <div class="create-row">
+        <div class="field" style="flex:1;min-width:180px;">
+          <label>Buyer / Discord Note</label>
+          <input id="new-note" placeholder="e.g. @buyer123 (Monthly)">
+        </div>
+        <div class="field" style="width:100px;">
+          <label>Amount</label>
+          <input id="new-amount" type="number" min="1" value="30">
+        </div>
+        <div class="field" style="width:140px;">
+          <label>Duration Unit</label>
+          <select id="new-unit">
+            <option value="minutes">Minutes</option>
+            <option value="hours">Hours</option>
+            <option value="days" selected>Days</option>
+            <option value="years">Years</option>
+            <option value="lifetime">Lifetime (Forever)</option>
+          </select>
+        </div>
+        <button id="btn-create" class="btn">Generate Key</button>
+      </div>
+      <div id="created-banner" class="banner hidden">
+        <div>
+          <span class="sub">New Key Created:</span>
+          <strong id="created-key" class="mono" style="margin-left:8px;font-size:15px;"></strong>
+        </div>
+        <button id="btn-copy-new" class="btn-ghost">Copy Key</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap;">
+        <div style="font-weight:600;">All Keys & Active Users</div>
+        <input id="search-input" placeholder="Search key, buyer, MC username..." style="min-width:240px;">
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Status</th>
+              <th>Buyer / Note</th>
+              <th>User / Server</th>
+              <th>Duration / Expires</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="keys-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modify Time Modal -->
+  <div id="mod-modal" class="modal-bg hidden">
+    <div class="modal">
+      <h2 style="font-size:16px;margin-bottom:4px;">Modify Key Duration</h2>
+      <div id="mod-key-label" class="sub mono" style="margin-bottom:14px;"></div>
+      <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <div class="field" style="width:100px;">
+          <label>Amount</label>
+          <input id="mod-amount" type="number" min="1" value="7">
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Unit</label>
+          <select id="mod-unit">
+            <option value="minutes">Minutes</option>
+            <option value="hours">Hours</option>
+            <option value="days" selected>Days</option>
+            <option value="years">Years</option>
+            <option value="lifetime">Lifetime (Forever)</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button id="mod-cancel" class="btn-ghost">Cancel</button>
+        <button id="mod-save" class="btn">Save Duration</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let secret = localStorage.getItem('veltafk_admin_secret') || '';
+    let allKeys = [];
+    let editingKey = null;
+    let pollTimer = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function fmtRemaining(rec) {
+      if (rec.lifetime) return 'Forever (Lifetime)';
+      if (!rec.expiresAt) return rec.durationLabel + ' (starts on 1st use)';
+      const diff = rec.expiresAt - Date.now();
+      if (diff <= 0) return 'Expired';
+      const mins = Math.floor(diff / 60000);
+      if (mins < 60) return `${mins}m left`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 48) return `${hrs}h ${mins % 60}m left`;
+      const days = Math.floor(hrs / 24);
+      return `${days}d ${hrs % 24}h left`;
+    }
+
+    async function api(method, path, body) {
+      const res = await fetch(path, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Secret': secret },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      if (res.status === 401) throw new Error('UNAUTHORIZED');
+      return res.json();
+    }
+
+    async function loadKeys() {
+      try {
+        const data = await api('GET', '/api/admin/keys');
+        allKeys = data.keys || [];
+        $('st-online').textContent = data.stats.online;
+        $('st-active').textContent = data.stats.active;
+        $('st-unused').textContent = data.stats.unused;
+        $('st-expired').textContent = data.stats.expired;
+        $('st-revoked').textContent = data.stats.revoked;
+        renderTable();
+      } catch (e) {
+        if (e.message === 'UNAUTHORIZED') {
+          logout();
+          $('login-err').textContent = 'Invalid admin password.';
+        }
+      }
+    }
+
+    function renderTable() {
+      const q = ($('search-input').value || '').toLowerCase().trim();
+      const rows = allKeys.filter((k) => {
+        if (!q) return true;
+        return [k.key, k.note, k.mcUsername, k.serverHost, k.deviceId].filter(Boolean).join(' ').toLowerCase().includes(q);
+      });
+      $('keys-tbody').innerHTML = rows.length
+        ? rows.map((k) => {
+            const badge = k.online
+              ? '<span class="badge b-online">● ONLINE</span>'
+              : k.status === 'active'
+              ? '<span class="badge b-active">ACTIVE</span>'
+              : k.status === 'unused'
+              ? '<span class="badge b-unused">UNUSED</span>'
+              : k.status === 'expired'
+              ? '<span class="badge b-expired">EXPIRED</span>'
+              : '<span class="badge b-revoked">REVOKED</span>';
+            const userCol = k.mcUsername
+              ? `<div><strong>${k.mcUsername}</strong> <span class="sub">(${k.platform || 'app'})</span></div><div class="sub mono">${k.serverHost || k.connectionState || 'Idle'}</div>`
+              : `<span class="sub">${k.deviceId ? 'Bound · ' + k.deviceId.slice(0, 8) : 'Not used yet'}</span>`;
+            return `<tr>
+              <td class="mono" style="font-weight:600;cursor:pointer;" onclick="copyText('${k.key}')" title="Click to copy">${k.key}</td>
+              <td>${badge}</td>
+              <td>${k.note || '<span class="sub">—</span>'}</td>
+              <td>${userCol}</td>
+              <td class="mono" style="font-size:12px;">${fmtRemaining(k)}</td>
+              <td>
+                <div class="actions">
+                  <button class="btn-ghost" onclick="openMod('${k.key}')">Edit Time</button>
+                  <button class="btn-ghost" onclick="resetDevice('${k.key}')">Reset Device</button>
+                  <button class="${k.revoked ? 'btn-ghost' : 'btn-danger'}" onclick="toggleRevoke('${k.key}', ${!k.revoked})">${k.revoked ? 'Unrevoke' : 'Revoke'}</button>
+                  <button class="btn-danger" onclick="delKey('${k.key}')">Del</button>
+                </div>
+              </td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="6" class="sub" style="text-align:center;padding:24px;">No keys yet — generate one above.</td></tr>';
+    }
+
+    window.copyText = (txt) => navigator.clipboard?.writeText(txt);
+    window.openMod = (key) => {
+      editingKey = key;
+      $('mod-key-label').textContent = key;
+      $('mod-modal').classList.remove('hidden');
+    };
+    window.resetDevice = async (key) => {
+      await api('PATCH', `/api/admin/keys/${key}`, { resetDevice: true });
+      loadKeys();
+    };
+    window.toggleRevoke = async (key, revoked) => {
+      await api('PATCH', `/api/admin/keys/${key}`, { revoked });
+      loadKeys();
+    };
+    window.delKey = async (key) => {
+      if (!confirm(`Permanently delete key ${key}?`)) return;
+      await api('DELETE', `/api/admin/keys/${key}`);
+      loadKeys();
+    };
+
+    function showApp() {
+      $('login-view').classList.add('hidden');
+      $('app-view').classList.remove('hidden');
+      loadKeys();
+      clearInterval(pollTimer);
+      pollTimer = setInterval(loadKeys, 5000);
+    }
+
+    function logout() {
+      secret = '';
+      localStorage.removeItem('veltafk_admin_secret');
+      clearInterval(pollTimer);
+      $('app-view').classList.add('hidden');
+      $('login-view').classList.remove('hidden');
+    }
+
+    $('btn-login').onclick = () => {
+      secret = $('admin-secret-input').value.trim();
+      localStorage.setItem('veltafk_admin_secret', secret);
+      $('login-err').textContent = '';
+      showApp();
+    };
+    $('btn-logout').onclick = logout;
+    $('btn-refresh').onclick = loadKeys;
+    $('search-input').oninput = renderTable;
+
+    $('new-unit').onchange = () => {
+      $('new-amount').disabled = $('new-unit').value === 'lifetime';
+    };
+    $('mod-unit').onchange = () => {
+      $('mod-amount').disabled = $('mod-unit').value === 'lifetime';
+    };
+
+    $('btn-create').onclick = async () => {
+      const unit = $('new-unit').value;
+      const amount = Number($('new-amount').value || 1);
+      const note = $('new-note').value.trim();
+      const res = await api('POST', '/api/admin/keys', { note, unit, amount, lifetime: unit === 'lifetime' });
+      if (res.key?.key) {
+        $('created-key').textContent = res.key.key;
+        $('created-banner').classList.remove('hidden');
+        $('new-note').value = '';
+        loadKeys();
+      }
+    };
+    $('btn-copy-new').onclick = () => copyText($('created-key').textContent);
+    $('mod-cancel').onclick = () => $('mod-modal').classList.add('hidden');
+    $('mod-save').onclick = async () => {
+      if (!editingKey) return;
+      await api('PATCH', `/api/admin/keys/${editingKey}`, {
+        unit: $('mod-unit').value,
+        amount: Number($('mod-amount').value || 1)
+      });
+      $('mod-modal').classList.add('hidden');
+      loadKeys();
+    };
+
+    if (secret) showApp();
+  </script>
+</body>
+</html>

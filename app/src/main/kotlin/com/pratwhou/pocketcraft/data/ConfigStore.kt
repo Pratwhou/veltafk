@@ -3,6 +3,7 @@ package com.pratwhou.pocketcraft.data
 import android.content.Context
 import com.pratwhou.pocketcraft.model.AppConfig
 import com.pratwhou.pocketcraft.model.CachedAuthToken
+import com.pratwhou.pocketcraft.model.SavedLicense
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -14,7 +15,31 @@ class ConfigStore(context: Context) {
     }
 
     private val configFile = File(context.filesDir, "pocketcraft_config.json")
+    private val licenseFile = File(context.filesDir, "veltafk_license.json")
     private val authCacheDir = File(context.filesDir, "auth-cache").apply { mkdirs() }
+
+    fun loadLicense(): SavedLicense? {
+        return try {
+            if (!licenseFile.exists()) return null
+            json.decodeFromString(SavedLicense.serializer(), licenseFile.readText())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveLicense(license: SavedLicense) {
+        try {
+            licenseFile.writeText(json.encodeToString(SavedLicense.serializer(), license))
+        } catch (_: Exception) {
+        }
+    }
+
+    fun clearLicense() {
+        try {
+            licenseFile.delete()
+        } catch (_: Exception) {
+        }
+    }
 
     fun loadConfig(): AppConfig {
         return try {

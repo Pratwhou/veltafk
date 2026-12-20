@@ -148,26 +148,30 @@ fun PocketCraftApp() {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            TopBar(state = state, onOpenLogs = { showLogs = true })
+        if (!state.license.licensed) {
+            LicenseActivationScreen(state = state)
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                TopBar(state = state, onOpenLogs = { showLogs = true })
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                when (activeTab) {
-                    NavTab.CONNECT -> ConnectTab(state = state)
-                    NavTab.CHAT -> ChatTab(state = state, onOpenAddMacro = { showAddMacro = true })
-                    NavTab.CONTROLS -> ControlsTab(state = state)
-                    NavTab.AFK -> InventoryAfkTab(state = state)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    when (activeTab) {
+                        NavTab.CONNECT -> ConnectTab(state = state)
+                        NavTab.CHAT -> ChatTab(state = state, onOpenAddMacro = { showAddMacro = true })
+                        NavTab.CONTROLS -> ControlsTab(state = state)
+                        NavTab.AFK -> InventoryAfkTab(state = state)
+                    }
                 }
-            }
 
-            BottomNavBar(
-                activeTab = activeTab,
-                onSelect = { activeTab = it }
-            )
+                BottomNavBar(
+                    activeTab = activeTab,
+                    onSelect = { activeTab = it }
+                )
+            }
         }
     }
 
@@ -1271,7 +1275,139 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
                 }
             }
         }
+        SectionHeader(title = "ACCESS LICENSE", trailing = state.license.durationLabel ?: "Active")
+
+        Panel {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = state.license.key,
+                        color = InkPrimary,
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val expiryText = when {
+                        state.license.lifetime -> "Lifetime Access"
+                        state.license.expiresAtMs != null -> {
+                            val remMin = ((state.license.expiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+                            if (remMin < 60) "${remMin}m remaining"
+                            else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining"
+                            else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining"
+                        }
+                        else -> state.license.durationLabel ?: "Active"
+                    }
+                    Text(expiryText, color = SignalOnline, fontSize = 11.5.sp)
+                }
+                TextButton(onClick = { PocketCraftController.deactivateLicense() }) {
+                    Text("Switch Key", color = DangerInk, fontSize = 12.sp)
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/* ---------- License Activation Screen ---------- */
+
+@Composable
+private fun LicenseActivationScreen(state: PocketCraftUiState) {
+    var keyInput by remember(state.license.key) { mutableStateOf(state.license.key) }
+    var serverUrl by remember(state.license.serverUrl) { mutableStateOf(state.license.serverUrl) }
+    var showAdvanced by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Panel(borderColor = HairlineStrong) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CanvasBg)
+                            .border(1.dp, HairlineStrong, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("V", color = InkPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    Column {
+                        Text("VeltAFK", color = InkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Enter your access key to continue", color = InkSecondary, fontSize = 12.sp)
+                    }
+                }
+
+                FlatInput(
+                    value = keyInput,
+                    onValueChange = { keyInput = it.uppercase() },
+                    label = "Access Key",
+                    placeholder = "VELT-XXXX-XXXX-XXXX"
+                )
+
+                state.license.error?.let { err ->
+                    Surface(
+                        color = DangerBg,
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(7.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = err,
+                            color = DangerInk,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    enabled = !state.license.checking,
+                    onClick = { PocketCraftController.activateLicense(keyInput, serverUrl) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (state.license.checking) "Verifying Key..." else "Activate VeltAFK",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                }
+
+                TextButton(
+                    modifier = Modifier.align(Alignment.End),
+                    onClick = { showAdvanced = !showAdvanced }
+                ) {
+                    Text(
+                        text = if (showAdvanced) "Hide Server URL" else "License Server URL",
+                        color = InkMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+
+                if (showAdvanced) {
+                    FlatInput(
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it },
+                        label = "License Server URL",
+                        placeholder = "https://veltafk-license.onrender.com"
+                    )
+                }
+            }
+        }
     }
 }
 

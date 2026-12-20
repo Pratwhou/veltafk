@@ -113,7 +113,28 @@ data class LogEntry(
     val message: String
 )
 
+@Serializable
+data class SavedLicense(
+    val key: String = "",
+    val serverUrl: String = "https://veltafk-license.onrender.com",
+    val lifetime: Boolean = false,
+    val expiresAtMs: Long? = null,
+    val durationLabel: String? = null
+)
+
+data class LicenseUiState(
+    val licensed: Boolean = false,
+    val key: String = "",
+    val serverUrl: String = "https://veltafk-license.onrender.com",
+    val lifetime: Boolean = false,
+    val expiresAtMs: Long? = null,
+    val durationLabel: String? = null,
+    val checking: Boolean = false,
+    val error: String? = null
+)
+
 data class PocketCraftUiState(
+    val license: LicenseUiState = LicenseUiState(),
     val config: AppConfig = AppConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val statusMessage: String = "Idle — pick a server to connect",
