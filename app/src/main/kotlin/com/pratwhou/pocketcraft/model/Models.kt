@@ -1,0 +1,132 @@
+package com.pratwhou.pocketcraft.model
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+@Serializable
+enum class ServerEdition {
+    JAVA,
+    BEDROCK
+}
+
+@Serializable
+data class ServerEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val host: String,
+    val port: Int = 25565,
+    val edition: ServerEdition = ServerEdition.JAVA,
+    val accountLabel: String = "main-account"
+)
+
+@Serializable
+data class AfkSettings(
+    val autoReconnect: Boolean = true,
+    val reconnectDelaySec: Int = 10,
+    val antiAfk: Boolean = true,
+    val lowHpDisconnect: Boolean = false,
+    val lowHpThreshold: Int = 6,
+    val keywordAlert: Boolean = false,
+    val keywords: List<String> = listOf("admin", "mod", "whisper")
+)
+
+@Serializable
+data class AppConfig(
+    val servers: List<ServerEntry> = listOf(
+        ServerEntry(
+            id = "sample-smp",
+            name = "Survival SMP (Java)",
+            host = "play.example.net",
+            port = 25565,
+            accountLabel = "main-account"
+        )
+    ),
+    val macros: List<String> = listOf("/home", "/spawn", "/bal", "/tpa", "/warp"),
+    val afk: AfkSettings = AfkSettings()
+)
+
+@Serializable
+data class CachedAuthToken(
+    val refreshToken: String,
+    val mcAccessToken: String,
+    val mcExpiresAtMs: Long,
+    val username: String,
+    val uuid: String
+)
+
+enum class ConnectionState {
+    DISCONNECTED,
+    AUTHENTICATING,
+    CONNECTING,
+    ONLINE,
+    RECONNECTING
+}
+
+data class MsaCodePrompt(
+    val userCode: String,
+    val verificationUri: String,
+    val expiresInSec: Int = 900
+)
+
+data class ChatLine(
+    val id: String = UUID.randomUUID().toString(),
+    val timestampMs: Long = System.currentTimeMillis(),
+    val plain: String,
+    val isSystem: Boolean = false,
+    val isError: Boolean = false,
+    val keywordHit: String? = null
+)
+
+data class PlayerStats(
+    val health: Float = 20f,
+    val maxHealth: Float = 20f,
+    val food: Int = 20,
+    val saturation: Float = 5f,
+    val x: Double = 0.0,
+    val y: Double = 64.0,
+    val z: Double = 0.0,
+    val yaw: Float = 0f,
+    val pitch: Float = 0f,
+    val pingMs: Int? = null
+)
+
+data class RadarEntity(
+    val id: Int,
+    val name: String,
+    val isPlayer: Boolean,
+    val hostile: Boolean,
+    val x: Double,
+    val y: Double,
+    val z: Double
+)
+
+data class InventorySlot(
+    val slot: Int,
+    val itemId: Int,
+    val count: Int
+)
+
+data class LogEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val timestampMs: Long = System.currentTimeMillis(),
+    val level: String = "INFO",
+    val message: String
+)
+
+data class PocketCraftUiState(
+    val config: AppConfig = AppConfig(),
+    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val statusMessage: String = "Idle — pick a server to connect",
+    val lastError: String? = null,
+    val activeServer: ServerEntry? = null,
+    val username: String? = null,
+    val msaPrompt: MsaCodePrompt? = null,
+    val stats: PlayerStats = PlayerStats(),
+    val chat: List<ChatLine> = emptyList(),
+    val logs: List<LogEntry> = emptyList(),
+    val entities: List<RadarEntity> = emptyList(),
+    val inventory: Map<Int, InventorySlot> = emptyMap(),
+    val selectedHotbar: Int = 0,
+    val radarPaused: Boolean = false,
+    val sneaking: Boolean = false
+)

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean architectural V monogram -->
+    <path
+        android:fillColor="#F2F1EE"
+        android:pathData="M31,32 L41,32 L54,67 L67,32 L77,32 L59,78 L49,78 Z" />
+    <!-- Subtle warm amber signal dot -->
+    <path
+        android:fillColor="#E5A00D"
+        android:pathData="M54,24 A4,4 0 1,1 53.99,24 Z" />
+</vector>

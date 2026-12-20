@@ -1,0 +1,27 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local SDK & IDE files
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Compiled APKs / Bundles / Archives / Release Keystores (NEVER commit signing keys)
+*.apk
+*.aab
+*.zip
+*.keystore
+*.jks
+key.properties
+
+# PC Client runtime / auth cache
+pc/node_modules/
+pc/auth-cache/
+pc/data/

@@ -1,0 +1,1712 @@
+package com.pratwhou.pocketcraft.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SportsMartialArts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pratwhou.pocketcraft.model.ConnectionState
+import com.pratwhou.pocketcraft.model.MsaCodePrompt
+import com.pratwhou.pocketcraft.model.PocketCraftUiState
+import com.pratwhou.pocketcraft.model.ServerEdition
+import com.pratwhou.pocketcraft.model.ServerEntry
+import com.pratwhou.pocketcraft.service.PocketCraftController
+import com.pratwhou.pocketcraft.ui.theme.ActionFill
+import com.pratwhou.pocketcraft.ui.theme.ActionInk
+import com.pratwhou.pocketcraft.ui.theme.BedrockPurple
+import com.pratwhou.pocketcraft.ui.theme.BedrockPurpleBg
+import com.pratwhou.pocketcraft.ui.theme.CanvasBg
+import com.pratwhou.pocketcraft.ui.theme.DangerBg
+import com.pratwhou.pocketcraft.ui.theme.DangerInk
+import com.pratwhou.pocketcraft.ui.theme.DangerRed
+import com.pratwhou.pocketcraft.ui.theme.Hairline
+import com.pratwhou.pocketcraft.ui.theme.HairlineStrong
+import com.pratwhou.pocketcraft.ui.theme.InkMuted
+import com.pratwhou.pocketcraft.ui.theme.InkPrimary
+import com.pratwhou.pocketcraft.ui.theme.InkSecondary
+import com.pratwhou.pocketcraft.ui.theme.JavaBlue
+import com.pratwhou.pocketcraft.ui.theme.JavaBlueBg
+import com.pratwhou.pocketcraft.ui.theme.SignalOnline
+import com.pratwhou.pocketcraft.ui.theme.Surface1
+import com.pratwhou.pocketcraft.ui.theme.Surface2
+import com.pratwhou.pocketcraft.ui.theme.Surface3
+import com.pratwhou.pocketcraft.ui.theme.WarmAmber
+import com.pratwhou.pocketcraft.ui.theme.WarmAmberBg
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class NavTab(val label: String, val icon: ImageVector) {
+    CONNECT("Servers", Icons.Rounded.Dns),
+    CHAT("Chat", Icons.Rounded.ChatBubbleOutline),
+    CONTROLS("Controls", Icons.Rounded.Explore),
+    AFK("AFK", Icons.Rounded.Inventory2)
+}
+
+@Composable
+fun PocketCraftApp() {
+    val state by PocketCraftController.uiState.collectAsState()
+    var activeTab by remember { mutableStateOf(NavTab.CONNECT) }
+    var showAddMacro by remember { mutableStateOf(false) }
+    var showLogs by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CanvasBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            TopBar(state = state, onOpenLogs = { showLogs = true })
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (activeTab) {
+                    NavTab.CONNECT -> ConnectTab(state = state)
+                    NavTab.CHAT -> ChatTab(state = state, onOpenAddMacro = { showAddMacro = true })
+                    NavTab.CONTROLS -> ControlsTab(state = state)
+                    NavTab.AFK -> InventoryAfkTab(state = state)
+                }
+            }
+
+            BottomNavBar(
+                activeTab = activeTab,
+                onSelect = { activeTab = it }
+            )
+        }
+    }
+
+    if (showLogs) {
+        LogsDialog(
+            state = state,
+            onClear = { PocketCraftController.clearLogs() },
+            onDismiss = { showLogs = false }
+        )
+    }
+
+    state.msaPrompt?.let { prompt ->
+        MicrosoftSignInDialog(
+            prompt = prompt,
+            onRefresh = { PocketCraftController.refreshMsaCode() },
+            onDismiss = { PocketCraftController.disconnect() }
+        )
+    }
+
+    if (showAddMacro) {
+        AddMacroDialog(
+            onAdd = { cmd ->
+                PocketCraftController.addMacro(cmd)
+                showAddMacro = false
+            },
+            onDismiss = { showAddMacro = false }
+        )
+    }
+}
+
+/* ---------- Top Bar & Compact Telemetry Strip ---------- */
+
+@Composable
+private fun TopBar(state: PocketCraftUiState, onOpenLogs: () -> Unit) {
+    val isActive = state.connectionState != ConnectionState.DISCONNECTED
+    val dotColor = when (state.connectionState) {
+        ConnectionState.ONLINE -> SignalOnline
+        ConnectionState.DISCONNECTED -> InkMuted
+        else -> WarmAmber
+    }
+    val hpFrac by animateFloatAsState(
+        targetValue = (state.stats.health / state.stats.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f),
+        label = "hp"
+    )
+    val foodFrac by animateFloatAsState(
+        targetValue = (state.stats.food / 20f).coerceIn(0f, 1f),
+        label = "food"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Surface1)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text(
+                            text = state.activeServer?.name ?: "VeltAFK",
+                            color = InkPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        state.activeServer?.let { srv ->
+                            EditionTag(srv.edition)
+                        }
+                    }
+                    Text(
+                        text = state.statusMessage,
+                        color = InkSecondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenLogs),
+                    color = Surface2,
+                    border = BorderStroke(1.dp, HairlineStrong),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = if (state.logs.isEmpty()) "Logs" else "Logs (${state.logs.size})",
+                        color = InkSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (isActive) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { PocketCraftController.disconnect() },
+                        color = DangerBg,
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.PowerSettingsNew,
+                                contentDescription = "Leave",
+                                tint = DangerInk,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text("Leave", color = DangerInk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Vitals + Coordinates Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CanvasBg)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CompactMeter(
+                    modifier = Modifier.weight(1f),
+                    label = "HP",
+                    valueText = "${state.stats.health.toInt()}/${state.stats.maxHealth.toInt()}",
+                    fraction = hpFrac,
+                    color = DangerRed
+                )
+                CompactMeter(
+                    modifier = Modifier.weight(1f),
+                    label = "FOOD",
+                    valueText = "${state.stats.food}/20",
+                    fraction = foodFrac,
+                    color = WarmAmber
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "XYZ  ${state.stats.x.toInt()}, ${state.stats.y.toInt()}, ${state.stats.z.toInt()}",
+                    color = InkSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = state.username?.let { "@$it" } ?: "Not signed in",
+                    color = if (state.username != null) InkPrimary else InkMuted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = Hairline)
+    }
+}
+
+@Composable
+private fun CompactMeter(
+    modifier: Modifier,
+    label: String,
+    valueText: String,
+    fraction: Float,
+    color: Color
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = InkMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+            Text(valueText, color = InkPrimary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Surface3)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditionTag(edition: ServerEdition) {
+    val isJava = edition == ServerEdition.JAVA
+    val fg = if (isJava) JavaBlue else BedrockPurple
+    val bg = if (isJava) JavaBlueBg else BedrockPurpleBg
+    Surface(
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(4.dp)
+    ) {
+        Text(
+            text = if (isJava) "JAVA" else "BEDROCK",
+            color = fg,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.5.sp,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+        )
+    }
+}
+
+/* ---------- TAB 1: SERVERS ---------- */
+
+@Composable
+private fun ConnectTab(state: PocketCraftUiState) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    var host by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("25565") }
+    var edition by remember { mutableStateOf(ServerEdition.JAVA) }
+    var accountLabel by remember { mutableStateOf("main-account") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Microsoft Account Row
+        Panel {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "MICROSOFT ACCOUNT",
+                        color = InkMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = state.username ?: "Sign in when you connect",
+                        color = if (state.username != null) InkPrimary else InkSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (state.username != null) {
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        onClick = {
+                            PocketCraftController.signOutAccount(accountLabel.ifBlank { "main-account" })
+                        }
+                    ) {
+                        Text("Sign Out", color = DangerInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            PocketCraftController.signInAccount(accountLabel.ifBlank { "main-account" })
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Text("Sign In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // Last Error Banner
+        state.lastError?.let { errMsg ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = DangerBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "CONNECTION ERROR",
+                            color = DangerInk,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("VeltAFK Error", errMsg))
+                                    Toast.makeText(context, "Error copied", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text("Copy", color = InkPrimary, fontSize = 11.5.sp)
+                            }
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                onClick = { PocketCraftController.clearLastError() }
+                            ) {
+                                Text("Dismiss", color = InkSecondary, fontSize = 11.5.sp)
+                            }
+                        }
+                    }
+                    Text(
+                        text = errMsg,
+                        color = DangerInk,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+
+        // Saved Servers Section
+        SectionHeader(title = "SAVED SERVERS", trailing = "${state.config.servers.size}")
+
+        if (state.config.servers.isEmpty()) {
+            Panel {
+                Text(
+                    "No servers saved yet. Add a Java or Bedrock server below.",
+                    color = InkSecondary,
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.config.servers.forEach { srv ->
+                    val isCurrent = state.activeServer?.id == srv.id && state.connectionState != ConnectionState.DISCONNECTED
+                    Panel(borderColor = if (isCurrent) SignalOnline.copy(alpha = 0.55f) else Hairline) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    EditionTag(srv.edition)
+                                    Text(
+                                        text = srv.name,
+                                        color = InkPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${srv.host}:${srv.port}  ·  ${srv.accountLabel}",
+                                    color = InkSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (isCurrent) PocketCraftController.disconnect()
+                                        else PocketCraftController.connect(srv)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isCurrent) DangerRed else ActionFill,
+                                        contentColor = if (isCurrent) Color.White else ActionInk
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(7.dp)
+                                ) {
+                                    Text(
+                                        text = if (isCurrent) "Leave" else "Connect",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                IconButton(onClick = { PocketCraftController.deleteServer(srv.id) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete",
+                                        tint = InkMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Add Server Section
+        SectionHeader(title = "ADD SERVER", trailing = "Microsoft Auth")
+
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Segmented Java / Bedrock Selector
+                EditionSegmentedControl(
+                    selected = edition,
+                    onSelect = { picked ->
+                        edition = picked
+                        if (picked == ServerEdition.JAVA && (port.isBlank() || port == "19132")) {
+                            port = "25565"
+                        } else if (picked == ServerEdition.BEDROCK && (port.isBlank() || port == "25565")) {
+                            port = "19132"
+                        }
+                    }
+                )
+
+                if (edition == ServerEdition.BEDROCK) {
+                    Text(
+                        text = "Bedrock native RakNet UDP support is scheduled for the next engine build. Java Edition (and Geyser servers via Java port) connects live today.",
+                        color = BedrockPurple,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+
+                FlatInput(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = "Server Name",
+                    placeholder = "Survival SMP"
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlatInput(
+                        modifier = Modifier.weight(1.7f),
+                        value = host,
+                        onValueChange = { host = it },
+                        label = "Address / IP",
+                        placeholder = "play.server.net"
+                    )
+                    FlatInput(
+                        modifier = Modifier.weight(1f),
+                        value = port,
+                        onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                        label = "Port",
+                        placeholder = if (edition == ServerEdition.JAVA) "25565" else "19132",
+                        keyboardType = KeyboardType.Number
+                    )
+                }
+                FlatInput(
+                    value = accountLabel,
+                    onValueChange = { accountLabel = it },
+                    label = "Account Tag",
+                    placeholder = "main-account"
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val cleanHost = host.trim()
+                            if (cleanHost.isEmpty()) {
+                                Toast.makeText(context, "Enter a server address", Toast.LENGTH_SHORT).show()
+                                return@OutlinedButton
+                            }
+                            val defaultPort = if (edition == ServerEdition.JAVA) 25565 else 19132
+                            val entry = ServerEntry(
+                                name = name.trim().ifEmpty { cleanHost },
+                                host = cleanHost,
+                                port = port.toIntOrNull()?.coerceIn(1, 65535) ?: defaultPort,
+                                edition = edition,
+                                accountLabel = accountLabel.trim().ifEmpty { "main-account" }
+                            )
+                            PocketCraftController.saveServer(entry)
+                            name = ""; host = ""
+                        },
+                        border = BorderStroke(1.dp, HairlineStrong),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Save", color = InkPrimary, fontWeight = FontWeight.Medium)
+                    }
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val cleanHost = host.trim()
+                            if (cleanHost.isEmpty()) {
+                                Toast.makeText(context, "Enter a server address", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            val defaultPort = if (edition == ServerEdition.JAVA) 25565 else 19132
+                            val entry = ServerEntry(
+                                name = name.trim().ifEmpty { cleanHost },
+                                host = cleanHost,
+                                port = port.toIntOrNull()?.coerceIn(1, 65535) ?: defaultPort,
+                                edition = edition,
+                                accountLabel = accountLabel.trim().ifEmpty { "main-account" }
+                            )
+                            PocketCraftController.saveServer(entry)
+                            PocketCraftController.connect(entry)
+                            name = ""; host = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Save & Connect", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun EditionSegmentedControl(
+    selected: ServerEdition,
+    onSelect: (ServerEdition) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Surface2)
+            .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        listOf(
+            ServerEdition.JAVA to "Java Edition",
+            ServerEdition.BEDROCK to "Bedrock Edition"
+        ).forEach { (ed, title) ->
+            val isSelected = selected == ed
+            val activeAccent = if (ed == ServerEdition.JAVA) JavaBlue else BedrockPurple
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isSelected) Surface3 else Color.Transparent)
+                    .border(
+                        width = 1.dp,
+                        color = if (isSelected) activeAccent.copy(alpha = 0.5f) else Color.Transparent,
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .clickable { onSelect(ed) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = title,
+                    color = if (isSelected) InkPrimary else InkSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+/* ---------- TAB 2: CHAT ---------- */
+
+@Composable
+private fun ChatTab(state: PocketCraftUiState, onOpenAddMacro: () -> Unit) {
+    var input by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(state.chat.size) {
+        if (state.chat.isNotEmpty()) {
+            listState.animateScrollToItem(state.chat.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            color = Surface1,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, Hairline)
+        ) {
+            if (state.chat.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Live chat appears here once connected.", color = InkMuted, fontSize = 13.sp)
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(state.chat, key = { it.id }) { line ->
+                        val bg = if (line.keywordHit != null) WarmAmberBg else Color.Transparent
+                        val color = when {
+                            line.isError -> DangerInk
+                            line.isSystem -> InkSecondary
+                            else -> InkPrimary
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(bg)
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = timeFmt.format(Date(line.timestampMs)),
+                                color = InkMuted,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = line.plain,
+                                color = color,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick-Command Chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                state.config.macros.forEach { cmd ->
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { PocketCraftController.sendChat(cmd) },
+                        color = Surface2,
+                        border = BorderStroke(1.dp, Hairline),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = cmd,
+                            color = InkPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenAddMacro),
+                color = Surface2,
+                border = BorderStroke(1.dp, HairlineStrong),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Add command", tint = InkPrimary, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // Grounded Input Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Surface1)
+                .border(1.dp, HairlineStrong, RoundedCornerShape(8.dp))
+                .padding(start = 10.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text("Message or /command...", color = InkMuted, fontSize = 13.sp) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedTextColor = InkPrimary,
+                    unfocusedTextColor = InkPrimary
+                )
+            )
+            Surface(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        if (input.isNotBlank()) {
+                            PocketCraftController.sendChat(input)
+                            input = ""
+                        }
+                    },
+                color = ActionFill,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Send, contentDescription = "Send", tint = ActionInk, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/* ---------- TAB 3: RADAR & CONTROLS ---------- */
+
+@Composable
+private fun ControlsTab(state: PocketCraftUiState) {
+    var zoom by remember { mutableFloatStateOf(1f) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 2D Entity Radar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Surface1)
+                .border(1.dp, Hairline, RoundedCornerShape(10.dp))
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val pxPerBlock = (minOf(size.width, size.height) / 34f) * zoom
+
+                listOf(4f, 8f, 12f, 16f).forEach { r ->
+                    drawCircle(
+                        color = HairlineStrong,
+                        radius = r * pxPerBlock,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.2f)
+                    )
+                }
+                drawLine(Hairline, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
+                drawLine(Hairline, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1f)
+
+                state.entities.forEach { ent ->
+                    val dx = (ent.x - state.stats.x).toFloat()
+                    val dz = (ent.z - state.stats.z).toFloat()
+                    val ex = cx + dx * pxPerBlock
+                    val ez = cy + dz * pxPerBlock
+                    if (ex in 0f..size.width && ez in 0f..size.height) {
+                        val dotColor = when {
+                            ent.isPlayer -> JavaBlue
+                            ent.hostile -> DangerRed
+                            else -> WarmAmber
+                        }
+                        drawCircle(dotColor, radius = if (ent.isPlayer) 6.5f else 4.5f, center = Offset(ex, ez))
+                    }
+                }
+
+                rotate(degrees = state.stats.yaw + 180f, pivot = Offset(cx, cy)) {
+                    val path = Path().apply {
+                        moveTo(cx, cy - 12f)
+                        lineTo(cx + 8f, cy + 9f)
+                        lineTo(cx, cy + 4.5f)
+                        lineTo(cx - 8f, cy + 9f)
+                        close()
+                    }
+                    drawPath(path, color = InkPrimary)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = CanvasBg.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, Hairline),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = if (state.radarPaused) "PAUSED" else "RADAR · ${state.entities.size}",
+                        color = if (state.radarPaused) WarmAmber else InkSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    SmallMapButton("-") { zoom = (zoom - 0.25f).coerceAtLeast(0.6f) }
+                    SmallMapButton("+") { zoom = (zoom + 0.25f).coerceAtMost(2.2f) }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { PocketCraftController.toggleRadarPaused() },
+                        color = if (state.radarPaused) WarmAmberBg else CanvasBg.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, if (state.radarPaused) WarmAmber else HairlineStrong),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                if (state.radarPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = "Pause Radar",
+                                tint = if (state.radarPaused) WarmAmber else InkPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (state.radarPaused) "Resume" else "Pause",
+                                color = if (state.radarPaused) WarmAmber else InkPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Thumb Gamepad
+        Panel {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    PadButton(Icons.Rounded.ArrowUpward, "Forward") { PocketCraftController.moveStep(1f, 0f) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        PadButton(Icons.Rounded.ArrowBack, "Left") { PocketCraftController.moveStep(0f, -1f) }
+                        PadButton(Icons.Rounded.Shield, "Sneak", active = state.sneaking) {
+                            PocketCraftController.toggleSneak()
+                        }
+                        PadButton(Icons.Rounded.ArrowForward, "Right") { PocketCraftController.moveStep(0f, 1f) }
+                    }
+                    PadButton(Icons.Rounded.ArrowDownward, "Back") { PocketCraftController.moveStep(-1f, 0f) }
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        LookChip(Modifier.weight(1f), "↺") { PocketCraftController.turn(-22f, 0f) }
+                        LookChip(Modifier.weight(1f), "↑") { PocketCraftController.turn(0f, -15f) }
+                        LookChip(Modifier.weight(1f), "↓") { PocketCraftController.turn(0f, 15f) }
+                        LookChip(Modifier.weight(1f), "↻") { PocketCraftController.turn(22f, 0f) }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionTile(Modifier.weight(1f), "Jump", ActionFill, ActionInk) {
+                            PocketCraftController.moveStep(0f, 0f, jump = true)
+                        }
+                        ActionTile(
+                            Modifier.weight(1f),
+                            if (state.sneaking) "Sneaking" else "Sneak",
+                            if (state.sneaking) Surface3 else Surface2,
+                            InkPrimary
+                        ) {
+                            PocketCraftController.toggleSneak()
+                        }
+                    }
+                    ActionTile(
+                        Modifier.fillMaxWidth(),
+                        "Swing / Attack",
+                        DangerBg,
+                        DangerInk,
+                        Icons.Rounded.SportsMartialArts
+                    ) {
+                        PocketCraftController.swingArm()
+                    }
+                }
+            }
+        }
+
+        // 9-Slot Hotbar
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("HOTBAR", color = InkMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.7.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in 0..8) {
+                        val slot = state.inventory[36 + i]
+                        val selected = state.selectedHotbar == i
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) Surface3 else CanvasBg)
+                                .border(1.dp, if (selected) ActionFill else Hairline, RoundedCornerShape(6.dp))
+                                .clickable { PocketCraftController.selectHotbar(i) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = slot?.let { "#${it.itemId}" } ?: "${i + 1}",
+                                color = if (slot != null) InkPrimary else InkMuted,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ---------- TAB 4: INVENTORY & AFK ---------- */
+
+@Composable
+private fun InventoryAfkTab(state: PocketCraftUiState) {
+    val context = LocalContext.current
+    var keywordsText by remember(state.config.afk.keywords) {
+        mutableStateOf(state.config.afk.keywords.joinToString(", "))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionHeader(title = "INVENTORY", trailing = "${state.inventory.size} items")
+
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (row in 0..2) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (col in 0..8) {
+                            val slotIdx = 9 + row * 9 + col
+                            val item = state.inventory[slotIdx]
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (item != null) Surface2 else CanvasBg)
+                                    .border(1.dp, Hairline, RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (item != null) {
+                                    Text(
+                                        "x${item.count}",
+                                        color = InkPrimary,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionHeader(title = "AFK AUTOMATION", trailing = "24/7 Service")
+
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AfkToggleRow(
+                    title = "Auto-Reconnect",
+                    subtitle = "Rejoin automatically after disconnects",
+                    checked = state.config.afk.autoReconnect,
+                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoReconnect = v) } }
+                )
+                HorizontalDivider(thickness = 1.dp, color = Hairline)
+                AfkToggleRow(
+                    title = "Anti-AFK",
+                    subtitle = "Subtle head rotation every 45 seconds",
+                    checked = state.config.afk.antiAfk,
+                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(antiAfk = v) } }
+                )
+                HorizontalDivider(thickness = 1.dp, color = Hairline)
+                AfkToggleRow(
+                    title = "Low-HP Auto-Disconnect",
+                    subtitle = "Leave immediately if health drops below limit",
+                    checked = state.config.afk.lowHpDisconnect,
+                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(lowHpDisconnect = v) } }
+                )
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Health Limit", color = InkSecondary, fontSize = 11.5.sp)
+                        Text(
+                            "${state.config.afk.lowHpThreshold} HP (${state.config.afk.lowHpThreshold / 2f} hearts)",
+                            color = DangerInk,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Slider(
+                        value = state.config.afk.lowHpThreshold.toFloat(),
+                        onValueChange = { v -> PocketCraftController.updateAfk { it.copy(lowHpThreshold = v.toInt()) } },
+                        valueRange = 1f..19f,
+                        steps = 17,
+                        colors = SliderDefaults.colors(
+                            thumbColor = DangerRed,
+                            activeTrackColor = DangerRed,
+                            inactiveTrackColor = Surface3
+                        )
+                    )
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = Hairline)
+
+                AfkToggleRow(
+                    title = "Keyword Alert",
+                    subtitle = "Notify when chat contains trigger words",
+                    checked = state.config.afk.keywordAlert,
+                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(keywordAlert = v) } }
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlatInput(
+                        modifier = Modifier.weight(1f),
+                        value = keywordsText,
+                        onValueChange = { keywordsText = it },
+                        label = "Keywords (comma separated)",
+                        placeholder = "admin, mod, whisper"
+                    )
+                    Button(
+                        onClick = {
+                            val list = keywordsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            PocketCraftController.updateAfk { it.copy(keywords = list) }
+                            Toast.makeText(context, "Saved ${list.size} keyword(s)", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Save", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/* ---------- Dialogs & Shared Primitives ---------- */
+
+@Composable
+private fun MicrosoftSignInDialog(
+    prompt: MsaCodePrompt,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var copied by remember(prompt.userCode) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Surface1,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Text("Microsoft Sign-In", color = InkPrimary, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Copy the code below, open Microsoft's sign-in page, and approve your Minecraft account.",
+                    color = InkSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CanvasBg)
+                        .border(1.dp, HairlineStrong, RoundedCornerShape(8.dp))
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = prompt.userCode,
+                        color = InkPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 4.sp
+                    )
+                }
+
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Microsoft Code", prompt.userCode))
+                        copied = true
+                        Toast.makeText(context, "Code ${prompt.userCode} copied", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (copied) "Copied" else "Copy Code", fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(prompt.verificationUri))
+                        context.startActivity(intent)
+                    },
+                    border = BorderStroke(1.dp, HairlineStrong),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Open Sign-In Page", color = InkPrimary)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = InkPrimary, modifier = Modifier.size(15.dp))
+                }
+
+                TextButton(modifier = Modifier.fillMaxWidth(), onClick = onRefresh) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = InkSecondary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Get New Code", color = InkSecondary)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun LogsDialog(
+    state: PocketCraftUiState,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(state.logs.size) {
+        if (state.logs.isNotEmpty()) {
+            listState.animateScrollToItem(state.logs.lastIndex)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Surface1,
+        shape = RoundedCornerShape(12.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Live Logs", color = InkPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("${state.logs.size} events", color = InkMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+        },
+        text = {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(320.dp),
+                color = CanvasBg,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, Hairline)
+            ) {
+                if (state.logs.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No events logged yet.", color = InkMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(state.logs, key = { it.id }) { entry ->
+                            val tagColor = when (entry.level) {
+                                "ERR", "DISC" -> DangerInk
+                                "WARN" -> WarmAmber
+                                "DNS", "NET" -> JavaBlue
+                                "AUTH" -> SignalOnline
+                                else -> InkSecondary
+                            }
+                            Text(
+                                text = "[${timeFmt.format(Date(entry.timestampMs))}] ${entry.level}  ${entry.message}",
+                                color = tagColor,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val dump = state.logs.joinToString("\n") {
+                        "[${timeFmt.format(Date(it.timestampMs))}] ${it.level} ${it.message}"
+                    }
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("VeltAFK Logs", dump))
+                    Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text("Copy", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onClear) { Text("Clear", color = InkSecondary) }
+                TextButton(onClick = onDismiss) { Text("Close", color = InkPrimary) }
+            }
+        }
+    )
+}
+
+@Composable
+private fun AddMacroDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
+    var cmd by remember { mutableStateOf("/") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Surface1,
+        shape = RoundedCornerShape(12.dp),
+        title = { Text("Add Quick Command", color = InkPrimary, fontWeight = FontWeight.SemiBold) },
+        text = {
+            FlatInput(value = cmd, onValueChange = { cmd = it }, label = "Command", placeholder = "/home base")
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAdd(cmd) },
+                colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                shape = RoundedCornerShape(8.dp)
+            ) { Text("Add", fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = InkSecondary) }
+        }
+    )
+}
+
+@Composable
+private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Surface1)
+    ) {
+        HorizontalDivider(thickness = 1.dp, color = Hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceAround
+        ) {
+            NavTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelect(tab) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) InkPrimary else InkMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = tab.label,
+                        color = if (selected) InkPrimary else InkMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, trailing: String? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = InkMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp
+        )
+        if (trailing != null) {
+            Text(
+                text = trailing,
+                color = InkMuted,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
+}
+
+@Composable
+private fun Panel(
+    borderColor: Color = Hairline,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Surface1,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Box(modifier = Modifier.padding(14.dp)) { content() }
+    }
+}
+
+@Composable
+private fun FlatInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    keyboardType: KeyboardType = KeyboardType.Text
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, fontSize = 11.5.sp) },
+        placeholder = { Text(placeholder, color = InkMuted, fontSize = 12.5.sp) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = ActionFill,
+            unfocusedBorderColor = HairlineStrong,
+            focusedLabelColor = InkPrimary,
+            unfocusedLabelColor = InkSecondary,
+            focusedTextColor = InkPrimary,
+            unfocusedTextColor = InkPrimary,
+            focusedContainerColor = CanvasBg,
+            unfocusedContainerColor = CanvasBg
+        )
+    )
+}
+
+@Composable
+private fun PadButton(icon: ImageVector, desc: String, active: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        color = if (active) ActionFill else Surface2,
+        border = BorderStroke(1.dp, if (active) ActionFill else HairlineStrong),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = desc,
+                tint = if (active) ActionInk else InkPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LookChip(modifier: Modifier, label: String, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick),
+        color = Surface2,
+        border = BorderStroke(1.dp, Hairline),
+        shape = RoundedCornerShape(7.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(label, color = InkSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun ActionTile(
+    modifier: Modifier,
+    label: String,
+    bg: Color,
+    fg: Color,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        color = bg,
+        border = BorderStroke(1.dp, HairlineStrong),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun SmallMapButton(text: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick),
+        color = CanvasBg.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, HairlineStrong),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(text, color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun AfkToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = InkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = InkSecondary, fontSize = 11.5.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ActionInk,
+                checkedTrackColor = ActionFill,
+                uncheckedThumbColor = InkSecondary,
+                uncheckedTrackColor = Surface2,
+                uncheckedBorderColor = HairlineStrong
+            )
+        )
+    }
+}

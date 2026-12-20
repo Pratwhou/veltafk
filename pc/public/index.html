@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e0f11">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>VeltAFK — Desktop &amp; Mobile AFK Client</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icons/icon-192.svg">
+  <link rel="apple-touch-icon" href="/icons/icon-192.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Persistent Top Header -->
+    <header class="top-header glass-panel" aria-label="Session telemetry">
+      <div class="header-row-top">
+        <div class="status-cluster">
+          <span id="status-dot" class="status-dot is-disconnected" aria-hidden="true"></span>
+          <div class="status-meta">
+            <div class="server-title-row">
+              <span id="header-server-name" class="server-title">VeltAFK</span>
+              <span id="header-edition-badge" class="edition-badge hidden">JAVA</span>
+            </div>
+            <span id="header-status-text" class="status-subtitle">Idle — pick a server to connect</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="btn-open-msa" type="button" class="pill-action pill-msa pressable hidden" aria-label="Show Microsoft Sign-In Code">
+            <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>Sign In</span>
+          </button>
+          <button id="btn-header-disconnect" type="button" class="pill-action pill-danger pressable hidden" aria-label="Disconnect from server">
+            <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+            <span>Leave</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Slim Animated HP & Food Bars -->
+      <div class="vitals-row">
+        <div class="vital-item" aria-label="Health">
+          <div class="vital-label-row">
+            <span class="vital-icon vital-hp">
+              <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+              HP
+            </span>
+            <span id="stat-hp-text" class="mono-xs">20/20</span>
+          </div>
+          <div class="meter-track">
+            <div id="stat-hp-bar" class="meter-fill meter-hp" style="width: 100%"></div>
+          </div>
+        </div>
+
+        <div class="vital-item" aria-label="Hunger">
+          <div class="vital-label-row">
+            <span class="vital-icon vital-food">
+              <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+              FOOD
+            </span>
+            <span id="stat-food-text" class="mono-xs">20/20</span>
+          </div>
+          <div class="meter-track">
+            <div id="stat-food-bar" class="meter-fill meter-food" style="width: 100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Monospace Telemetry Pills -->
+      <div class="telemetry-row">
+        <div class="telemetry-pill" title="Coordinates">
+          <span class="pill-key">XYZ</span>
+          <span id="stat-xyz" class="pill-val mono">0, 64, 0</span>
+        </div>
+        <div class="telemetry-pill" title="Latency">
+          <span class="pill-key">PING</span>
+          <span id="stat-ping" class="pill-val mono">-- ms</span>
+        </div>
+        <div class="telemetry-pill" title="Server Ticks Per Second">
+          <span class="pill-key">TPS</span>
+          <span id="stat-tps" class="pill-val mono">--</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Viewport (4 Tab Panels) -->
+    <main class="tab-stage">
+      <!-- TAB 1: CONNECT -->
+      <section id="tab-connect" class="tab-panel is-active" aria-label="Connect">
+        <div class="panel-scroll">
+          <div id="active-session-card" class="glass-card session-banner hidden">
+            <div class="session-banner-info">
+              <span class="session-banner-label">Active Session</span>
+              <strong id="session-banner-title" class="session-banner-title">--</strong>
+              <span id="session-banner-account" class="mono-xs muted">--</span>
+            </div>
+            <button id="btn-banner-disconnect" type="button" class="btn btn-danger pressable">Disconnect</button>
+          </div>
+
+          <div class="section-head">
+            <h2 class="section-title">Saved Servers</h2>
+            <span class="auth-badge">
+              <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              Microsoft Auth Only
+            </span>
+          </div>
+
+          <div id="server-list" class="server-list" role="list"></div>
+
+          <!-- Add Server Form -->
+          <div class="glass-card form-card">
+            <div class="card-head">
+              <h2 class="section-title">Add Server</h2>
+              <div class="segmented" role="radiogroup" aria-label="Minecraft edition">
+                <button id="ed-java" type="button" class="seg-btn is-selected pressable" data-edition="java" aria-pressed="true">Java</button>
+                <button id="ed-bedrock" type="button" class="seg-btn pressable" data-edition="bedrock" aria-pressed="false">Bedrock</button>
+              </div>
+            </div>
+
+            <form id="add-server-form" class="server-form" autocomplete="off">
+              <div class="field">
+                <label for="srv-name">Server Name</label>
+                <input id="srv-name" name="name" type="text" placeholder="My Survival SMP" maxlength="48" required>
+              </div>
+
+              <div class="field-grid-host">
+                <div class="field">
+                  <label for="srv-host">Host / IP</label>
+                  <input id="srv-host" name="host" type="text" placeholder="play.server.net" maxlength="255" required>
+                </div>
+                <div class="field">
+                  <label for="srv-port">Port</label>
+                  <input id="srv-port" name="port" type="number" inputmode="numeric" value="25565" min="1" max="65535" required>
+                </div>
+              </div>
+
+              <div class="field-grid-two">
+                <div class="field">
+                  <label for="srv-account">Microsoft Profile Tag</label>
+                  <input id="srv-account" name="accountLabel" type="text" value="main-account" placeholder="main-account" maxlength="64" required>
+                </div>
+                <div class="field">
+                  <label for="srv-version">Version (Optional)</label>
+                  <input id="srv-version" name="version" type="text" placeholder="Auto-detect" maxlength="24">
+                </div>
+              </div>
+
+              <p class="form-hint">
+                Tokens are cached locally in <code>./auth-cache</code>. Bedrock forces pure-JS <code>jsp-raknet</code> for Termux ARM64.
+              </p>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-ghost pressable">Save Server</button>
+                <button id="btn-save-connect" type="button" class="btn btn-primary pressable">Save &amp; Connect</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CHAT -->
+      <section id="tab-chat" class="tab-panel tab-chat-layout" aria-label="Chat">
+        <div id="chat-log" class="chat-log glass-card" role="log" aria-live="polite" aria-relevant="additions">
+          <div class="empty-state">
+            <svg class="icon-lg muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <p>Live Minecraft chat will appear here once connected.</p>
+            <span class="muted-xs">Colored text, clickable commands, and links are supported.</span>
+          </div>
+        </div>
+
+        <div class="chat-controls-dock">
+          <!-- Scrollable Quick-Command Chips -->
+          <div class="macro-bar">
+            <div id="macro-chips" class="macro-chips" role="list" aria-label="Quick commands"></div>
+            <button id="btn-add-macro" type="button" class="chip-btn chip-add pressable" aria-label="Add quick command">
+              <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button id="btn-edit-macros" type="button" class="chip-btn chip-edit pressable" aria-label="Edit quick commands" aria-pressed="false">
+              <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
+          </div>
+
+          <!-- Pill Input Bar -->
+          <form id="chat-form" class="chat-input-pill glass-panel" autocomplete="off">
+            <input id="chat-input" type="text" placeholder="Message or /command..." maxlength="256" aria-label="Chat message">
+            <button type="submit" class="send-btn pressable" aria-label="Send message">
+              <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 3: MAP & CONTROLS -->
+      <section id="tab-control" class="tab-panel" aria-label="Map and Controls">
+        <div class="panel-scroll control-stack">
+          <!-- 2D Live Map Card -->
+          <div class="map-frame glass-card">
+            <canvas id="minimap-canvas" class="minimap-canvas" aria-label="2D live minimap"></canvas>
+
+            <div class="map-overlay-top">
+              <span id="map-mode-pill" class="map-pill mono-xs">RADAR 33x33</span>
+              <div class="map-tools">
+                <button id="btn-map-zoom-out" type="button" class="map-icon-btn pressable" aria-label="Zoom out">
+                  <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <button id="btn-map-zoom-in" type="button" class="map-icon-btn pressable" aria-label="Zoom in">
+                  <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <button id="btn-map-pause" type="button" class="map-pill-btn pressable" aria-pressed="false" title="Battery-Saver Pause">
+                  <svg id="icon-map-pause" class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                  <span id="label-map-pause">Pause</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="map-overlay-bottom">
+              <span id="map-hint-pill" class="map-hint mono-xs">Tap map to walk (Java)</span>
+              <button id="btn-stop-walk" type="button" class="stop-walk-pill pressable hidden">
+                <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <span id="stop-walk-label">Stop Walking</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Ergonomic Thumb Gamepad -->
+          <div class="glass-card gamepad-card">
+            <!-- Left D-Pad -->
+            <div class="dpad-grid" aria-label="Movement controls">
+              <span></span>
+              <button type="button" class="pad-btn pressable" data-hold="forward" aria-label="Move forward">
+                <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <span></span>
+
+              <button type="button" class="pad-btn pressable" data-hold="left" aria-label="Strafe left">
+                <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <button id="btn-sneak" type="button" class="pad-btn pad-center pressable" aria-pressed="false" aria-label="Toggle sneak">
+                <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </button>
+              <button type="button" class="pad-btn pressable" data-hold="right" aria-label="Strafe right">
+                <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+
+              <span></span>
+              <button type="button" class="pad-btn pressable" data-hold="back" aria-label="Move backward">
+                <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <span></span>
+            </div>
+
+            <!-- Right Look & Action Cluster -->
+            <div class="right-cluster">
+              <div class="look-row" aria-label="Camera look controls">
+                <button type="button" class="mini-pad-btn pressable" data-turn-yaw="22" data-turn-pitch="0" aria-label="Turn left">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                </button>
+                <button type="button" class="mini-pad-btn pressable" data-turn-yaw="0" data-turn-pitch="18" aria-label="Look up">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+                <button type="button" class="mini-pad-btn pressable" data-turn-yaw="0" data-turn-pitch="-18" aria-label="Look down">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+                </button>
+                <button type="button" class="mini-pad-btn pressable" data-turn-yaw="-22" data-turn-pitch="0" aria-label="Turn right">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                </button>
+              </div>
+
+              <div class="action-grid" aria-label="Player actions">
+                <button type="button" class="act-btn act-jump pressable" data-hold="jump">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                  <span>Jump</span>
+                </button>
+                <button id="btn-sneak-pill" type="button" class="act-btn pressable" aria-pressed="false">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c-1.5 2-4 3-7 3s-5.5-1-7-3"/><circle cx="12" cy="7" r="4"/></svg>
+                  <span>Sneak</span>
+                </button>
+                <button type="button" class="act-btn act-attack pressable" data-action="attack">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/><line x1="13" y1="19" x2="19" y2="13"/><line x1="16" y1="16" x2="20" y2="20"/></svg>
+                  <span>Attack</span>
+                </button>
+                <button type="button" class="act-btn act-use pressable" data-action="use">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+                  <span>Use</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 9-Slot Hotbar -->
+          <div class="glass-card hotbar-card">
+            <div class="hotbar-head">
+              <span class="micro-label">HOTBAR</span>
+              <span id="held-item-name" class="mono-xs muted">Empty Hand</span>
+            </div>
+            <div id="hotbar-slots" class="hotbar-grid" role="group" aria-label="Hotbar slots"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: INVENTORY & AFK -->
+      <section id="tab-inventory" class="tab-panel" aria-label="Inventory and AFK">
+        <div class="panel-scroll">
+          <!-- Active Chest / Server Menu Window -->
+          <div id="active-window-card" class="glass-card window-card hidden">
+            <div class="card-head">
+              <div>
+                <span class="micro-label emerald-text">ACTIVE MENU</span>
+                <h2 id="window-title" class="section-title">Chest</h2>
+              </div>
+              <div class="window-controls">
+                <div class="segmented segmented-xs" role="radiogroup" aria-label="Click mode">
+                  <button type="button" class="seg-btn is-selected pressable" data-click-mode="left">L</button>
+                  <button type="button" class="seg-btn pressable" data-click-mode="right">R</button>
+                  <button type="button" class="seg-btn pressable" data-click-mode="shift">Shift</button>
+                </div>
+                <button id="btn-close-window" type="button" class="icon-btn pressable" aria-label="Close container window">
+                  <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+            <div id="window-grid" class="inv-grid"></div>
+          </div>
+
+          <!-- Player 2D Inventory -->
+          <div class="glass-card inv-card">
+            <div class="card-head">
+              <h2 class="section-title">Inventory</h2>
+              <span id="inv-summary" class="mono-xs muted">0 / 36 slots</span>
+            </div>
+            <div id="inventory-grid" class="inv-grid"></div>
+            <div class="inv-divider">
+              <span class="micro-label">HOTBAR</span>
+            </div>
+            <div id="inventory-hotbar-grid" class="inv-grid"></div>
+          </div>
+
+          <!-- AFK Automation Suite -->
+          <div class="glass-card afk-card">
+            <div class="card-head">
+              <h2 class="section-title">AFK Automation</h2>
+              <span class="micro-label emerald-text">GUARD</span>
+            </div>
+
+            <div class="afk-list">
+              <label class="afk-row" for="toggle-auto-reconnect">
+                <div class="afk-row-text">
+                  <strong>Auto-Reconnect</strong>
+                  <span>Rejoin automatically after drops or restarts</span>
+                </div>
+                <input id="toggle-auto-reconnect" type="checkbox" role="switch" class="ios-switch">
+              </label>
+
+              <label class="afk-row" for="toggle-anti-afk">
+                <div class="afk-row-text">
+                  <strong>Anti-AFK</strong>
+                  <span>Gentle yaw nudge or hop every 45s</span>
+                </div>
+                <input id="toggle-anti-afk" type="checkbox" role="switch" class="ios-switch">
+              </label>
+
+              <label class="afk-row" for="toggle-auto-eat">
+                <div class="afk-row-text">
+                  <strong>Auto-Eat</strong>
+                  <span>Eat best food when hungry (Java Edition)</span>
+                </div>
+                <input id="toggle-auto-eat" type="checkbox" role="switch" class="ios-switch">
+              </label>
+
+              <div class="afk-row-group">
+                <label class="afk-row" for="toggle-low-hp">
+                  <div class="afk-row-text">
+                    <strong>Low-HP Auto-Disconnect</strong>
+                    <span>Immediately log out if health drops below limit</span>
+                  </div>
+                  <input id="toggle-low-hp" type="checkbox" role="switch" class="ios-switch">
+                </label>
+                <div id="low-hp-slider-wrap" class="slider-wrap">
+                  <div class="slider-meta">
+                    <span class="muted-xs">Disconnect Threshold</span>
+                    <span id="low-hp-value" class="mono-xs hp-text">6 HP (3.0 hearts)</span>
+                  </div>
+                  <input id="slider-low-hp" type="range" min="1" max="19" step="1" value="6" class="hp-slider" aria-label="Low HP threshold">
+                </div>
+              </div>
+
+              <div class="afk-row-group">
+                <label class="afk-row" for="toggle-keyword-alert">
+                  <div class="afk-row-text">
+                    <strong>Keyword Alert</strong>
+                    <span>Toast + vibrate when chat matches words</span>
+                  </div>
+                  <input id="toggle-keyword-alert" type="checkbox" role="switch" class="ios-switch">
+                </label>
+                <div class="keyword-editor">
+                  <input id="input-keywords" type="text" placeholder="admin, mod, whisper, yourname" aria-label="Alert keywords">
+                  <button id="btn-save-keywords" type="button" class="btn btn-sm btn-primary pressable">Save</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Bottom Dock (4 Tabs) -->
+    <nav class="bottom-dock glass-panel" aria-label="Primary navigation">
+      <button type="button" class="dock-tab is-active pressable" data-tab="connect" aria-current="page">
+        <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+        <span>Connect</span>
+      </button>
+
+      <button type="button" class="dock-tab pressable" data-tab="chat">
+        <span class="dock-icon-wrap">
+          <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span id="badge-chat-unread" class="dock-dot hidden" aria-hidden="true"></span>
+        </span>
+        <span>Chat</span>
+      </button>
+
+      <button type="button" class="dock-tab pressable" data-tab="control">
+        <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+        <span>Controls</span>
+      </button>
+
+      <button type="button" class="dock-tab pressable" data-tab="inventory">
+        <span class="dock-icon-wrap">
+          <svg class="icon-md" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/><path d="M8 21v-5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v5"/></svg>
+          <span id="badge-window-open" class="dock-dot dock-dot-emerald hidden" aria-hidden="true"></span>
+        </span>
+        <span>Inv &amp; AFK</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Native Modal Dialog: Microsoft Sign-In -->
+  <dialog id="msa-modal" class="glass-dialog" aria-labelledby="msa-modal-title" closedby="any">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <div class="dialog-icon-ring">
+          <svg class="icon-md emerald-text" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <button id="btn-close-msa" type="button" class="icon-btn pressable" aria-label="Close sign-in dialog">
+          <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <h1 id="msa-modal-title" class="dialog-title">Microsoft Sign-In</h1>
+      <p class="dialog-subtitle">
+        Copy the code below, open <strong>microsoft.com/link</strong>, and approve your official Minecraft account.
+      </p>
+
+      <div class="msa-code-box">
+        <span class="micro-label">VERIFICATION CODE</span>
+        <output id="msa-code-display" class="msa-code mono">--------</output>
+      </div>
+
+      <div class="dialog-actions-stack">
+        <button id="btn-copy-msa" type="button" class="btn btn-primary btn-lg pressable" autofocus>
+          <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span id="btn-copy-msa-label">Copy Code</span>
+        </button>
+        <a id="msa-link-btn" class="btn btn-glass btn-lg pressable" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer">
+          <span>Open microsoft.com/link</span>
+          <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
+        <button id="btn-refresh-msa" type="button" class="btn btn-ghost pressable">
+          <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span>Get New Code</span>
+        </button>
+      </div>
+      <p class="dialog-footnote muted-xs">Tokens are cached securely in <code>./auth-cache</code> so future reconnects stay signed in.</p>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Add Quick Command Macro -->
+  <dialog id="macro-modal" class="glass-dialog" aria-labelledby="macro-modal-title" closedby="any">
+    <form id="macro-modal-form" class="dialog-inner" autocomplete="off">
+      <div class="dialog-header">
+        <h1 id="macro-modal-title" class="dialog-title">Add Quick Command</h1>
+        <button id="btn-close-macro" type="button" class="icon-btn pressable" aria-label="Cancel">
+          <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="field">
+        <label for="macro-input">Command or Message</label>
+        <input id="macro-input" type="text" placeholder="/home base" maxlength="120" required autofocus>
+      </div>
+      <div class="form-actions">
+        <button id="btn-cancel-macro" type="button" class="btn btn-ghost pressable">Cancel</button>
+        <button type="submit" class="btn btn-primary pressable">Add Chip</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Accessible Toast Notifications Region -->
+  <div id="toast-region" class="toast-region" role="region" aria-label="Notifications"></div>
+  <div id="sr-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
