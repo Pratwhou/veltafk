@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+﻿import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -481,7 +481,7 @@ process.on('uncaughtException', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[PocketCraft] Listening on http://${HOST}:${PORT}`);
-  console.log(`[PocketCraft] Auth cache directory: ${AUTH_CACHE_DIR}`);
-  console.log(`[PocketCraft] Config file: ${CONFIG_PATH}`);
+  console.log(`[VeltLauncher] Listening on http://${HOST}:${PORT}`);
+  console.log(`[VeltLauncher] Auth cache directory: ${AUTH_CACHE_DIR}`);
+  console.log(`[VeltLauncher] Config file: ${CONFIG_PATH}`);
 });

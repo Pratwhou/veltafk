@@ -1,6 +1,6 @@
-{
-  "name": "VeltAFK — Minecraft AFK & Chat",
-  "short_name": "VeltAFK",
+﻿{
+  "name": "VeltLauncher — Minecraft AFK & Chat",
+  "short_name": "VeltLauncher",
   "description": "Lightweight Java & Bedrock Minecraft AFK & Chat client.",
   "start_url": "/",
   "display": "standalone",

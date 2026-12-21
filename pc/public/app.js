@@ -1,4 +1,4 @@
-/* PocketCraft Mobile PWA Client — Pure ES Module JS */
+﻿/* VeltLauncher Mobile PWA Client — Pure ES Module JS */
 
 const socket = window.io();
 

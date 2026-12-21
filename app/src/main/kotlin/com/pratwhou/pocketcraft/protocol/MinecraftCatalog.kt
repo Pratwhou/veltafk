@@ -9,72 +9,98 @@ import kotlin.math.abs
 object MinecraftCatalog {
 
     /**
-     * Maps a Minecraft 1.21 global block state ID to an ARGB Minecraft-style map color,
-     * with subtle Y-level elevation shading (brighter higher up, darker lower down).
+     * Returns true if a Minecraft 1.21 global block state ID is air, void_air, or cave_air.
      */
-    fun blockStateToMapColor(stateId: Int, y: Int, baseY: Int): Int {
-        if (stateId == 0) return 0xFF16181D.toInt() // Air / void
+    fun isAirState(stateId: Int): Boolean =
+        stateId == 0 || stateId == 12958 || stateId == 12959
+
+    /**
+     * Maps a Minecraft 1.21 global block state ID to a vivid Minecraft-style ARGB map color,
+     * with topographic north-slope shading + subtle elevation shading (like in-game Minecraft maps).
+     */
+    fun blockStateToMapColor(stateId: Int, y: Int, northY: Int, baseY: Int): Int {
+        if (isAirState(stateId)) return 0xFF12141A.toInt() // Air / void
         val base = when (stateId) {
             // Stone, Granite, Diorite, Andesite
-            in 1..8 -> 0xFF7D7D7D.toInt()
-            // Grass block (snowy / normal)
-            9, 10 -> 0xFF6BB24C.toInt()
+            1 -> 0xFF83868C.toInt()
+            2, 3 -> 0xFFA77462.toInt() // Granite
+            4, 5 -> 0xFFD4D4D8.toInt() // Diorite
+            6, 7 -> 0xFF8C8F94.toInt() // Andesite
+            // Grass block (snowy=true is 8, normal lush green is 9)
+            8 -> 0xFFEAF4F8.toInt()
+            9 -> 0xFF5DBE4B.toInt()
             // Dirt, Coarse dirt, Podzol
-            11, 12, 13, 14 -> 0xFF8C6442.toInt()
+            10, 11 -> 0xFF976B47.toInt()
+            12, 13 -> 0xFF7B5733.toInt()
             // Cobblestone
-            15 -> 0xFF6E6E6E.toInt()
-            // Planks (Oak, Spruce, Birch, Jungle, Acacia, Dark Oak, Mangrove, Cherry, Bamboo)
-            in 16..26 -> 0xFFA48350.toInt()
+            14 -> 0xFF73767D.toInt()
+            // Planks (Oak, Spruce, Birch, Jungle, Acacia, Cherry, Dark Oak, Mangrove, Bamboo)
+            15 -> 0xFFB89457.toInt()
+            16 -> 0xFF7C5936.toInt()
+            17 -> 0xFFD4C488.toInt()
+            18 -> 0xFFAA7B58.toInt()
+            19 -> 0xFFB86637.toInt()
+            20 -> 0xFFE5A4B4.toInt() // Cherry planks
+            21 -> 0xFF4D341E.toInt()
+            22 -> 0xFF8A3E36.toInt() // Mangrove
+            23 -> 0xFFCDB556.toInt() // Bamboo
             // Saplings
-            in 27..46 -> 0xFF4F8E35.toInt()
+            in 24..84 -> 0xFF489B38.toInt()
             // Bedrock
-            47 -> 0xFF333333.toInt()
-            // Water (levels 0..15)
-            in 48..63 -> 0xFF396FD8.toInt()
-            // Lava (levels 0..15)
-            in 64..79 -> 0xFFE65C19.toInt()
-            // Sand / Red Sand
-            80, 81 -> 0xFFDCD29B.toInt()
+            85 -> 0xFF3A3D45.toInt()
+            // Water (levels 0..15) — vivid Minecraft ocean blue
+            in 86..101 -> 0xFF2E72E8.toInt()
+            // Lava (levels 0..15) — glowing magma orange
+            in 102..117 -> 0xFFF25C19.toInt()
+            // Sand / Suspicious Sand / Red Sand
+            in 118..120 -> 0xFFE8DC9A.toInt()
+            121, 122 -> 0xFFC96B35.toInt()
             // Gravel
-            82 -> 0xFF85817E.toInt()
+            123 -> 0xFF8C8885.toInt()
             // Ores (Gold, Iron, Coal, Nether Gold)
-            in 83..92 -> 0xFF757575.toInt()
+            in 124..145 -> 0xFF7C8089.toInt()
             // Logs & Wood
-            in 93..180 -> 0xFF6B5133.toInt()
-            // Leaves (all tree types)
-            in 181..420 -> 0xFF3F7E29.toInt()
-            // Glass / Lapis / Sandstone
-            in 421..460 -> 0xFFCFC68E.toInt()
-            // Tall grass, ferns, flowers, crops
-            in 1400..1900 -> 0xFF5FA542.toInt()
+            in 146..230 -> 0xFF7A5A39.toInt()
+            // Leaves (vibrant forest & cherry foliage)
+            in 231..550 -> 0xFF3E912E.toInt()
+            // Sponge, Glass, Lapis, Sandstone
+            in 551..620 -> 0xFFDDD197.toInt()
+            // Flowers, Tall grass, Crops, Wool, Terracotta
+            in 1400..2400 -> 0xFF56B046.toInt()
             // Snow layer & snow block
-            in 4300..4450 -> 0xFFEAF2F5.toInt()
+            in 4300..4650 -> 0xFFEEF6FA.toInt()
             // Ice / Packed Ice / Blue Ice
-            in 4451..4470 -> 0xFF8BB7F6.toInt()
-            // Netherrack / Soul Sand / Basalt
-            in 4700..4800 -> 0xFF6E2B2B.toInt()
-            // Deepslate / Tuff
-            in 20000..22500 -> 0xFF4C4E54.toInt()
+            in 4651..4720 -> 0xFF7BB8FF.toInt()
+            // Netherrack / Soul Sand / Basalt / Crimson / Warped
+            in 4900..5400 -> 0xFF8E3636.toInt()
+            // Deepslate / Tuff / Copper
+            in 20000..23500 -> 0xFF525661.toInt()
             else -> {
-                // Deterministic muted Minecraft-palette color for any other block state
-                // so different materials remain visually distinguishable on the map.
+                // Vivid, cohesive Minecraft terrain palette for any other block state
                 val palette = intArrayOf(
-                    0xFF7D7D7D.toInt(), // Stone
-                    0xFF6BB24C.toInt(), // Grass
-                    0xFF9C7B4E.toInt(), // Wood
-                    0xFF5A8F3E.toInt(), // Foliage
-                    0xFF8B6746.toInt(), // Earth
-                    0xFF6A6F78.toInt(), // Slate
-                    0xFFC8BE8C.toInt(), // Sandstone
-                    0xFF8F5943.toInt()  // Brick/Terracotta
+                    0xFF5DBE4B.toInt(), // Lush Grass
+                    0xFF83868C.toInt(), // Stone
+                    0xFFB89457.toInt(), // Oak Wood
+                    0xFF3E912E.toInt(), // Forest Leaves
+                    0xFF976B47.toInt(), // Rich Dirt
+                    0xFF3A7BE0.toInt(), // Water / Lapis
+                    0xFFE5D793.toInt(), // Sand / Sandstone
+                    0xFFB35D43.toInt(), // Terracotta / Brick
+                    0xFF6B7280.toInt(), // Cobble / Slate
+                    0xFFD89A3C.toInt()  // Gold / Hay / Acacia
                 )
-                palette[abs(stateId / 4) % palette.size]
+                palette[abs(stateId / 3) % palette.size]
             }
         }
 
-        // Subtle Minecraft map elevation shading based on height relative to player
-        val dy = (y - baseY).coerceIn(-12, 12)
-        val factor = 1.0f + (dy * 0.018f)
+        // Classic Minecraft map shading: brighter when higher than north neighbor, darker in valleys
+        val slopeShade = when {
+            y > northY -> 1.13f
+            y < northY -> 0.87f
+            else -> 1.0f
+        }
+        val elevShade = 1.0f + ((y - baseY).coerceIn(-16, 16) * 0.008f)
+        val factor = slopeShade * elevShade
         val r = (((base shr 16) and 0xFF) * factor).toInt().coerceIn(0, 255)
         val g = (((base shr 8) and 0xFF) * factor).toInt().coerceIn(0, 255)
         val b = ((base and 0xFF) * factor).toInt().coerceIn(0, 255)

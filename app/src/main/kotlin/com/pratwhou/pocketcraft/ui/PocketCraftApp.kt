@@ -1079,14 +1079,14 @@ private fun ControlsTab(state: PocketCraftUiState) {
                 } else {
                     listOf(4f, 8f, 12f, 16f).forEach { r ->
                         drawCircle(
-                            color = HairlineStrong,
+                            color = SignalOnline.copy(alpha = 0.18f),
                             radius = r * pxPerBlock,
                             center = Offset(cx, cy),
-                            style = Stroke(width = 1.2f)
+                            style = Stroke(width = 1.1f)
                         )
                     }
-                    drawLine(Hairline, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
-                    drawLine(Hairline, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1f)
+                    drawLine(WarmAmber.copy(alpha = 0.22f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
+                    drawLine(WarmAmber.copy(alpha = 0.22f), Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1f)
                 }
 
                 state.entities.forEach { ent ->
@@ -1100,24 +1100,25 @@ private fun ControlsTab(state: PocketCraftUiState) {
                             ent.hostile -> DangerRed
                             else -> WarmAmber
                         }
-                        drawCircle(Color.Black.copy(alpha = 0.65f), radius = if (ent.isPlayer) 8f else 6f, center = Offset(ex, ez))
-                        drawCircle(dotColor, radius = if (ent.isPlayer) 6f else 4.2f, center = Offset(ex, ez))
+                        drawCircle(Color.Black.copy(alpha = 0.7f), radius = if (ent.isPlayer) 7.5f else 5.5f, center = Offset(ex, ez))
+                        drawCircle(dotColor, radius = if (ent.isPlayer) 5.5f else 3.8f, center = Offset(ex, ez))
                     }
                 }
 
                 rotate(degrees = state.stats.yaw + 180f, pivot = Offset(cx, cy)) {
                     val path = Path().apply {
-                        moveTo(cx, cy - 12f)
-                        lineTo(cx + 8f, cy + 9f)
+                        moveTo(cx, cy - 11f)
+                        lineTo(cx + 7.5f, cy + 8.5f)
                         lineTo(cx, cy + 4.5f)
-                        lineTo(cx - 8f, cy + 9f)
+                        lineTo(cx - 7.5f, cy + 8.5f)
                         close()
                     }
-                    drawPath(path, color = Color.Black.copy(alpha = 0.7f), style = Stroke(width = 3f))
+                    drawPath(path, color = WarmAmber, style = Stroke(width = 2.6f))
                     drawPath(path, color = InkPrimary)
                 }
             }
 
+            // Minimalist top map bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1127,62 +1128,94 @@ private fun ControlsTab(state: PocketCraftUiState) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = CanvasBg.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, Hairline),
-                    shape = RoundedCornerShape(6.dp)
+                    color = CanvasBg.copy(alpha = 0.82f),
+                    border = BorderStroke(1.dp, if (state.minimap.size > 0 && !state.radarPaused) SignalOnline.copy(alpha = 0.4f) else Hairline),
+                    shape = RoundedCornerShape(20.dp)
                 ) {
-                    Text(
-                        text = if (state.radarPaused) "PAUSED" else if (state.minimap.size > 0) "MAP · ${state.entities.size}" else "RADAR · ${state.entities.size}",
-                        color = if (state.radarPaused) WarmAmber else InkSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (state.radarPaused) WarmAmber else if (state.minimap.size > 0) SignalOnline else JavaBlue)
+                        )
+                        Text(
+                            text = if (state.radarPaused) "PAUSED" else if (state.minimap.size > 0) "COLOR MAP · ${state.entities.size}" else "RADAR · ${state.entities.size}",
+                            color = InkPrimary,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     SmallMapButton("-") { zoom = (zoom - 0.25f).coerceAtLeast(0.6f) }
                     SmallMapButton("+") { zoom = (zoom + 0.25f).coerceAtMost(2.2f) }
                     Surface(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { PocketCraftController.toggleRadarPaused() },
-                        color = if (state.radarPaused) WarmAmberBg else CanvasBg.copy(alpha = 0.85f),
+                        color = if (state.radarPaused) WarmAmberBg else CanvasBg.copy(alpha = 0.82f),
                         border = BorderStroke(1.dp, if (state.radarPaused) WarmAmber else HairlineStrong),
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                if (state.radarPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                contentDescription = "Pause Radar",
-                                tint = if (state.radarPaused) WarmAmber else InkPrimary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = if (state.radarPaused) "Resume" else "Pause",
-                                color = if (state.radarPaused) WarmAmber else InkPrimary,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                        Icon(
+                            if (state.radarPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = if (state.radarPaused) "Resume Map" else "Pause Map",
+                            tint = if (state.radarPaused) WarmAmber else InkPrimary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp).size(15.dp)
+                        )
                     }
                 }
             }
+
+            // Minimal compass North indicator & live coordinates pill
+            Text(
+                text = "N",
+                color = WarmAmber,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 42.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CanvasBg.copy(alpha = 0.7f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+            Surface(
+                color = CanvasBg.copy(alpha = 0.8f),
+                border = BorderStroke(1.dp, Hairline),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
+            ) {
+                Text(
+                    text = "${state.stats.x.toInt()}, ${state.stats.y.toInt()}, ${state.stats.z.toInt()}",
+                    color = InkSecondary,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
         }
 
-        // Thumb Gamepad
+        // Minimalistic Movement Console
         Panel {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                // Clean compact D-Pad (with center Sneak toggle — no duplicate buttons)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     PadButton(Icons.Rounded.ArrowUpward, "Forward") { PocketCraftController.moveStep(1f, 0f) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PadButton(Icons.Rounded.ArrowBack, "Left") { PocketCraftController.moveStep(0f, -1f) }
                         PadButton(Icons.Rounded.Shield, "Sneak", active = state.sneaking) {
                             PocketCraftController.toggleSneak()
@@ -1192,58 +1225,38 @@ private fun ControlsTab(state: PocketCraftUiState) {
                     PadButton(Icons.Rounded.ArrowDownward, "Back") { PocketCraftController.moveStep(-1f, 0f) }
                 }
 
-                Spacer(Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                // Streamlined Look + Jump + Single-Row Quick Actions
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         LookChip(Modifier.weight(1f), "↺") { PocketCraftController.turn(-22f, 0f) }
                         LookChip(Modifier.weight(1f), "↑") { PocketCraftController.turn(0f, -15f) }
                         LookChip(Modifier.weight(1f), "↓") { PocketCraftController.turn(0f, 15f) }
                         LookChip(Modifier.weight(1f), "↻") { PocketCraftController.turn(22f, 0f) }
                     }
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ActionTile(Modifier.weight(1f), "Jump", ActionFill, ActionInk) {
+                        ActionTile(Modifier.weight(1f), "Jump", WarmAmberBg, WarmAmber) {
                             PocketCraftController.moveStep(0f, 0f, jump = true)
                         }
-                        ActionTile(
-                            Modifier.weight(1f),
-                            if (state.sneaking) "Sneaking" else "Sneak",
-                            if (state.sneaking) Surface3 else Surface2,
-                            InkPrimary
-                        ) {
-                            PocketCraftController.toggleSneak()
-                        }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ActionTile(
-                            Modifier.weight(1f),
-                            "Attack",
-                            DangerBg,
-                            DangerInk,
-                            Icons.Rounded.SportsMartialArts
-                        ) {
-                            PocketCraftController.swingArm()
-                        }
-                        ActionTile(
-                            Modifier.weight(1f),
-                            "Use Item",
-                            WarmAmberBg,
-                            WarmAmber
-                        ) {
-                            PocketCraftController.useItem()
-                        }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ActionTile(Modifier.weight(1f), "Swap Hand", Surface2, InkPrimary) {
-                            PocketCraftController.swapHands()
-                        }
-                        ActionTile(Modifier.weight(1f), "Drop 1", Surface2, InkSecondary) {
-                            PocketCraftController.dropItem(fullStack = false)
-                        }
                         if (state.stats.health <= 0f) {
-                            ActionTile(Modifier.weight(1f), "Respawn", ActionFill, ActionInk) {
+                            ActionTile(Modifier.weight(1f), "Respawn", SignalOnlineBg, SignalOnline) {
                                 PocketCraftController.respawn()
                             }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        ActionTile(Modifier.weight(1f), "Hit", DangerBg, DangerInk) {
+                            PocketCraftController.swingArm()
+                        }
+                        ActionTile(Modifier.weight(1f), "Use", WarmAmberBg, WarmAmber) {
+                            PocketCraftController.useItem()
+                        }
+                        ActionTile(Modifier.weight(1f), "Swap", JavaBlueBg, JavaBlue) {
+                            PocketCraftController.swapHands()
+                        }
+                        ActionTile(Modifier.weight(1f), "Drop", Surface2, InkSecondary) {
+                            PocketCraftController.dropItem(fullStack = false)
                         }
                     }
                 }
@@ -1277,9 +1290,9 @@ private fun ControlsTab(state: PocketCraftUiState) {
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selected) Surface3 else CanvasBg)
-                                .border(1.dp, if (selected) ActionFill else Hairline, RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) WarmAmberBg else CanvasBg)
+                                .border(1.dp, if (selected) WarmAmber else Hairline, RoundedCornerShape(8.dp))
                                 .clickable { PocketCraftController.selectHotbar(i) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -2238,22 +2251,29 @@ private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelect(tab) }
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(18.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) WarmAmber else Color.Transparent)
+                    )
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        tint = if (selected) InkPrimary else InkMuted,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (selected) WarmAmber else InkMuted,
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = tab.label,
                         color = if (selected) InkPrimary else InkMuted,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }
@@ -2295,7 +2315,7 @@ private fun Panel(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = Surface1,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, borderColor)
     ) {
         Box(modifier = Modifier.padding(14.dp)) { content() }
@@ -2337,19 +2357,19 @@ private fun FlatInput(
 private fun PadButton(icon: ImageVector, desc: String, active: Boolean = false, onClick: () -> Unit) {
     Surface(
         modifier = Modifier
-            .size(46.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .size(42.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        color = if (active) ActionFill else Surface2,
-        border = BorderStroke(1.dp, if (active) ActionFill else HairlineStrong),
-        shape = RoundedCornerShape(8.dp)
+        color = if (active) WarmAmberBg else Surface2,
+        border = BorderStroke(1.dp, if (active) WarmAmber else Hairline),
+        shape = RoundedCornerShape(12.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 icon,
                 contentDescription = desc,
-                tint = if (active) ActionInk else InkPrimary,
-                modifier = Modifier.size(20.dp)
+                tint = if (active) WarmAmber else InkPrimary,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -2360,14 +2380,14 @@ private fun LookChip(modifier: Modifier, label: String, onClick: () -> Unit) {
     Surface(
         modifier = modifier
             .height(34.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         color = Surface2,
         border = BorderStroke(1.dp, Hairline),
-        shape = RoundedCornerShape(7.dp)
+        shape = RoundedCornerShape(10.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(label, color = InkSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = InkSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -2383,12 +2403,12 @@ private fun ActionTile(
 ) {
     Surface(
         modifier = modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         color = bg,
-        border = BorderStroke(1.dp, HairlineStrong),
-        shape = RoundedCornerShape(8.dp)
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.28f)),
+        shape = RoundedCornerShape(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -2396,10 +2416,10 @@ private fun ActionTile(
             horizontalArrangement = Arrangement.Center
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
             }
-            Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

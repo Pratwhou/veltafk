@@ -527,6 +527,7 @@ class MinecraftClientEngine(
             is ClientboundChunkBatchFinishedPacket -> {
                 try {
                     sess.send(ServerboundChunkBatchReceivedPacket(4.0f))
+                    if (!radarPaused) emitMinimap()
                 } catch (_: Throwable) {
                 }
             }
@@ -913,51 +914,57 @@ class MinecraftClientEngine(
 
     private fun decodeChunkSurface(chunkX: Int, chunkZ: Int, raw: ByteArray?) {
         if (raw == null || raw.isEmpty()) return
+        val buf = Unpooled.wrappedBuffer(raw)
         try {
-            val buf = Unpooled.wrappedBuffer(raw)
-            try {
-                val blocks = IntArray(256)
-                val heights = IntArray(256) { -64 }
-                var sectionIndex = 0
-                val minSectionY = -4 // Standard Overworld (-64..319)
-                while (buf.isReadable && sectionIndex < 24) {
-                    val section = MinecraftTypes.readChunkSection(buf, 16, 16)
-                    if (!section.isBlockCountEmpty) {
-                        val baseY = (minSectionY + sectionIndex) * 16
-                        for (lx in 0..15) {
-                            for (lz in 0..15) {
-                                for (ly in 15 downTo 0) {
-                                    val stateId = section.getBlock(lx, ly, lz)
-                                    if (stateId != 0) {
-                                        val idx = (lz shl 4) or lx
-                                        val wy = baseY + ly
-                                        if (wy >= heights[idx]) {
-                                            blocks[idx] = stateId
-                                            heights[idx] = wy
-                                        }
-                                        break
+            val blocks = IntArray(256)
+            val heights = IntArray(256) { -64 }
+            var sectionIndex = 0
+            val minSectionY = -4 // Standard Overworld (-64..319)
+            var decodedAny = false
+            while (buf.isReadable && sectionIndex < 24) {
+                val section = try {
+                    // 15 = Minecraft 1.21 global block-state palette bits, 6 = global biome palette bits
+                    MinecraftTypes.readChunkSection(buf, 15, 6)
+                } catch (_: Throwable) {
+                    break
+                }
+                decodedAny = true
+                if (!section.isBlockCountEmpty) {
+                    val baseY = (minSectionY + sectionIndex) * 16
+                    for (lx in 0..15) {
+                        for (lz in 0..15) {
+                            for (ly in 15 downTo 0) {
+                                val stateId = section.getBlock(lx, ly, lz)
+                                if (!MinecraftCatalog.isAirState(stateId)) {
+                                    val idx = (lz shl 4) or lx
+                                    val wy = baseY + ly
+                                    if (wy >= heights[idx]) {
+                                        blocks[idx] = stateId
+                                        heights[idx] = wy
                                     }
+                                    break
                                 }
                             }
                         }
                     }
-                    sectionIndex++
                 }
-                if (chunkSurfaces.size > 64) {
-                    val pcx = floor(stats.x / 16.0).toInt()
-                    val pcz = floor(stats.z / 16.0).toInt()
-                    chunkSurfaces.keys.removeIf { k ->
-                        val kx = (k shr 32).toInt()
-                        val kz = k.toInt()
-                        kotlin.math.abs(kx - pcx) > 5 || kotlin.math.abs(kz - pcz) > 5
-                    }
-                }
-                chunkSurfaces[chunkKey(chunkX, chunkZ)] = ChunkSurface(blocks, heights)
-            } finally {
-                buf.release()
+                sectionIndex++
             }
+            if (!decodedAny) return
+            if (chunkSurfaces.size > 64) {
+                val pcx = floor(stats.x / 16.0).toInt()
+                val pcz = floor(stats.z / 16.0).toInt()
+                chunkSurfaces.keys.removeIf { k ->
+                    val kx = (k shr 32).toInt()
+                    val kz = k.toInt()
+                    kotlin.math.abs(kx - pcx) > 5 || kotlin.math.abs(kz - pcz) > 5
+                }
+            }
+            chunkSurfaces[chunkKey(chunkX, chunkZ)] = ChunkSurface(blocks, heights)
         } catch (_: Throwable) {
             // Skip malformed or custom-height dimension chunks cleanly without impacting AFK stability
+        } finally {
+            buf.release()
         }
     }
 
@@ -974,6 +981,9 @@ class MinecraftClientEngine(
             val wz = pz + dz
             val cz = wz shr 4
             val lz = wz and 15
+            val northWz = wz - 1
+            val northCz = northWz shr 4
+            val northLz = northWz and 15
             val rowOff = (dz + radius) * size
             for (dx in -radius..radius) {
                 val wx = px + dx
@@ -984,10 +994,12 @@ class MinecraftClientEngine(
                     val idx = (lz shl 4) or lx
                     val stateId = surface.blocks[idx]
                     val y = surface.heights[idx]
-                    colors[rowOff + dx + radius] = MinecraftCatalog.blockStateToMapColor(stateId, y, py)
-                    if (stateId != 0) hasAny = true
+                    val northSurface = if (northCz == cz) surface else chunkSurfaces[chunkKey(cx, northCz)]
+                    val northY = northSurface?.heights?.get((northLz shl 4) or lx) ?: y
+                    colors[rowOff + dx + radius] = MinecraftCatalog.blockStateToMapColor(stateId, y, northY, py)
+                    if (!MinecraftCatalog.isAirState(stateId)) hasAny = true
                 } else {
-                    colors[rowOff + dx + radius] = 0xFF16181D.toInt()
+                    colors[rowOff + dx + radius] = 0xFF12141A.toInt()
                 }
             }
         }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketcraft-shell-v3';
+﻿const CACHE_NAME = 'VeltLauncher-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

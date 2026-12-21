@@ -55,6 +55,7 @@ android {
       excludes += "/META-INF/licenses/**"
       excludes += "/META-INF/NOTICE*"
       excludes += "/META-INF/native-image/**"
+      excludes += "/META-INF/native/**"
     }
   }
 }
