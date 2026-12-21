@@ -475,17 +475,64 @@ client.on('interactionCreate', async (interaction) => {
         const unit = ['minutes', 'hours', 'days', 'years', 'lifetime'].includes(rawUnit) ? rawUnit : 'days';
         const data = await licenseApi('POST', '/api/admin/keys', { note, amount, unit, lifetime: unit === 'lifetime' });
         const rec = data.key;
+
+        // Auto-DM the generated key to the recipient's Discord account if matched
+        let dmStatus = 'No Discord user specified';
+        let targetMember = null;
+        if (note) {
+          const members = await interaction.guild.members.fetch().catch(() => null);
+          const idMatch = note.match(/(\d{17,20})/);
+          if (idMatch && members) {
+            targetMember = members.get(idMatch[1]) || (await interaction.guild.members.fetch(idMatch[1]).catch(() => null));
+          }
+          if (!targetMember && members) {
+            const clean = note.replace(/^@/, '').toLowerCase();
+            targetMember = members.find(
+              (m) =>
+                !m.user.bot &&
+                (m.user.username.toLowerCase() === clean ||
+                  m.displayName.toLowerCase() === clean ||
+                  (m.user.globalName && m.user.globalName.toLowerCase() === clean) ||
+                  m.user.username.toLowerCase().includes(clean) ||
+                  m.displayName.toLowerCase().includes(clean))
+            );
+          }
+          if (targetMember) {
+            try {
+              const buyerEmbed = new EmbedBuilder()
+                .setColor(0xe5a00d)
+                .setTitle('🔑 Your VeltClient Access Key')
+                .setDescription(
+                  `Hey ${targetMember.user.username}! Your **VeltClient** access key is ready.\n\n` +
+                    '• Long-press **Copy Text** on the key above (no extra symbols).\n' +
+                    '• Open **VeltClient**, paste your key, and tap **Activate VeltClient**.\n' +
+                    '• *Note: Your key locks to 1 device on first activation.*'
+                )
+                .addFields({ name: 'Plan Duration', value: rec.durationLabel, inline: true })
+                .setFooter({ text: 'VeltClient · Official Access Key' })
+                .setTimestamp();
+              await targetMember.user.send({ content: rec.key, embeds: [buyerEmbed] });
+              dmStatus = `✅ DM sent to ${targetMember.user.tag} (<@${targetMember.id}>)`;
+            } catch (e) {
+              dmStatus = `⚠️ Found ${targetMember.user.tag} but their DMs are closed (${e.message})`;
+            }
+          } else {
+            dmStatus = `⚠️ No Discord member matched "${note}" — share the key manually`;
+          }
+        }
+
         const embed = new EmbedBuilder()
           .setColor(0xe5a00d)
           .setTitle('🔑 New VeltClient Access Key Generated')
           .addFields(
             { name: 'Duration', value: rec.durationLabel, inline: true },
-            { name: 'Buyer / Note', value: rec.note || '—', inline: true }
+            { name: 'Buyer / Note', value: rec.note || '—', inline: true },
+            { name: 'Auto-DM Delivery', value: dmStatus }
           )
           .setFooter({ text: 'Long-press & Copy Text above to copy ONLY the clean key (no backticks)' })
           .setTimestamp();
         await interaction.editReply({ content: rec.key, embeds: [embed] });
-        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**By:** ${interaction.user}`, 0x3ba55c);
+        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**DM:** ${dmStatus}\n**By:** ${interaction.user}`, 0x3ba55c);
         syncActiveUsersChannel().catch(() => {});
         return;
       }
@@ -632,7 +679,7 @@ client.on('interactionCreate', async (interaction) => {
           const modal = new ModalBuilder().setCustomId('modal_adm_create').setTitle('Generate VeltClient Access Key');
           modal.addComponents(
             new ActionRowBuilder().addComponents(
-              new TextInputBuilder().setCustomId('note').setLabel('Buyer Discord Name / Note').setStyle(TextInputStyle.Short).setPlaceholder('e.g. crit.exe').setRequired(false)
+              new TextInputBuilder().setCustomId('note').setLabel('Buyer Discord Username or User ID').setStyle(TextInputStyle.Short).setPlaceholder('e.g. kritkat__ (bot auto-DMs them the key!)').setRequired(true)
             ),
             new ActionRowBuilder().addComponents(
               new TextInputBuilder().setCustomId('amount').setLabel('Duration Amount (e.g. 1, 7, 30)').setStyle(TextInputStyle.Short).setValue('1').setRequired(true)
