@@ -270,7 +270,7 @@ private fun TopBar(
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
-                            text = state.activeServer?.name ?: "VeltAFK",
+                            text = state.activeServer?.name ?: "VeltClient",
                             color = InkPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -587,7 +587,7 @@ private fun ConnectTab(state: PocketCraftUiState) {
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("VeltAFK Error", errMsg))
+                                    cm.setPrimaryClip(ClipData.newPlainText("VeltClient Error", errMsg))
                                     Toast.makeText(context, "Error copied", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
@@ -1705,7 +1705,7 @@ private fun LicenseActivationScreen(state: PocketCraftUiState) {
                         Text("V", color = InkPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                     Column {
-                        Text("VeltAFK", color = InkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("VeltClient", color = InkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text("Enter your access key to continue", color = InkSecondary, fontSize = 12.sp)
                     }
                 }
@@ -1741,7 +1741,7 @@ private fun LicenseActivationScreen(state: PocketCraftUiState) {
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = if (state.license.checking) "Verifying Key..." else "Activate VeltAFK",
+                        text = if (state.license.checking) "Verifying Key..." else "Activate VeltClient",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
                     )
@@ -1938,7 +1938,7 @@ private fun LogsDialog(
                         "[${timeFmt.format(Date(it.timestampMs))}] ${it.level} ${it.message}"
                     }
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("VeltAFK Logs", dump))
+                    cm.setPrimaryClip(ClipData.newPlainText("VeltClient Logs", dump))
                     Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),

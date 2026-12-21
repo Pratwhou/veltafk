@@ -9,11 +9,11 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.pratwhou.veltafk"
+    applicationId = "com.pratwhou.veltclient"
     minSdk = 26
     targetSdk = 36
-    versionCode = 17
-    versionName = "1.2.2"
+    versionCode = 18
+    versionName = "1.3.0"
   }
 
   buildTypes {
