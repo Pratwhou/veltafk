@@ -37,5 +37,8 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 
-# Google Mobile Ads (AdMob)
+# Google Mobile Ads (AdMob) & WorkManager
+-keep class com.google.android.gms.ads.** { *; }
+-keep class androidx.work.** { *; }
 -dontwarn com.google.android.gms.**
+-dontwarn androidx.work.**

@@ -15,6 +15,10 @@ import com.pratwhou.pocketcraft.service.PocketCraftController
 import com.pratwhou.pocketcraft.ui.PocketCraftApp
 import com.pratwhou.pocketcraft.ui.theme.PocketCraftTheme
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
 class MainActivity : ComponentActivity() {
 
     private val requestNotifPermission = registerForActivityResult(
@@ -24,7 +28,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PocketCraftController.init(applicationContext)
-        runCatching { MobileAds.initialize(this) {} }
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { MobileAds.initialize(applicationContext) {} }
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

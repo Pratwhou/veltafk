@@ -87,10 +87,14 @@ fun AdMobBannerBar(onRemoveAds: () -> Unit) {
         AndroidView(
             modifier = Modifier.fillMaxWidth(),
             factory = { ctx ->
-                AdView(ctx).apply {
-                    setAdSize(AdSize.BANNER)
-                    adUnitId = VeltAdIds.BANNER_UNIT_ID
-                    loadAd(AdRequest.Builder().build())
+                runCatching {
+                    AdView(ctx).apply {
+                        setAdSize(AdSize.BANNER)
+                        adUnitId = VeltAdIds.BANNER_UNIT_ID
+                        loadAd(AdRequest.Builder().build())
+                    }
+                }.getOrElse {
+                    android.view.View(ctx)
                 }
             }
         )

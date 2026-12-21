@@ -12,8 +12,8 @@ android {
     applicationId = "com.pratwhou.veltlauncher"
     minSdk = 26
     targetSdk = 36
-    versionCode = 22
-    versionName = "1.5.0"
+    versionCode = 23
+    versionName = "1.5.1"
   }
 
   buildTypes {
@@ -72,6 +72,7 @@ dependencies {
 
   implementation(libs.androidx.core.ktx)
   implementation("androidx.fragment:fragment:1.8.5")
+  implementation("androidx.work:work-runtime:2.10.0")
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.lifecycle.runtime.compose)
