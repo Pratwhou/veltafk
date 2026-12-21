@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -32,7 +32,7 @@
           </div>
         </div>
         <div class="header-actions">
-          <button id="btn-open-msa" type="button" class="pill-action pill-msa pressable hidden" aria-label="Show Microsoft Sign-In Code">
+          <button id="btn-open-msa" type="button" class="pill-action pill-msa pressable hidden" aria-label="Show Account Pairing Code">
             <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             <span>Sign In</span>
           </button>
@@ -107,7 +107,7 @@
             <h2 class="section-title">Saved Servers</h2>
             <span class="auth-badge">
               <svg class="icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-              Microsoft Auth Only
+              Official Auth Only
             </span>
           </div>
 
@@ -142,7 +142,7 @@
 
               <div class="field-grid-two">
                 <div class="field">
-                  <label for="srv-account">Microsoft Profile Tag</label>
+                  <label for="srv-account">Profile Tag</label>
                   <input id="srv-account" name="accountLabel" type="text" value="main-account" placeholder="main-account" maxlength="64" required>
                 </div>
                 <div class="field">
@@ -439,7 +439,7 @@
     </nav>
   </div>
 
-  <!-- Native Modal Dialog: Microsoft Sign-In -->
+  <!-- Native Modal Dialog: Account Pairing -->
   <dialog id="msa-modal" class="glass-dialog" aria-labelledby="msa-modal-title" closedby="any">
     <div class="dialog-inner">
       <div class="dialog-header">
@@ -451,13 +451,13 @@
         </button>
       </div>
 
-      <h1 id="msa-modal-title" class="dialog-title">Microsoft Sign-In</h1>
+      <h1 id="msa-modal-title" class="dialog-title">Account Pairing</h1>
       <p class="dialog-subtitle">
-        Copy the code below, open <strong>microsoft.com/link</strong>, and approve your official Minecraft account.
+        Copy the pairing code below and open the verification page to authorize your game profile.
       </p>
 
       <div class="msa-code-box">
-        <span class="micro-label">VERIFICATION CODE</span>
+        <span class="micro-label">PAIRING CODE</span>
         <output id="msa-code-display" class="msa-code mono">--------</output>
       </div>
 
@@ -466,8 +466,8 @@
           <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           <span id="btn-copy-msa-label">Copy Code</span>
         </button>
-        <a id="msa-link-btn" class="btn btn-glass btn-lg pressable" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer">
-          <span>Open microsoft.com/link</span>
+        <a id="msa-link-btn" class="btn btn-glass btn-lg pressable" href="#" target="_blank" rel="noopener noreferrer">
+          <span>Open Pairing Page</span>
           <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>
         <button id="btn-refresh-msa" type="button" class="btn btn-ghost pressable">
