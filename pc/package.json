@@ -1,7 +1,7 @@
 {
-  "name": "pocketcraft-afk",
-  "version": "1.0.0",
-  "description": "Ultra-lightweight, phone-hosted Minecraft Java & Bedrock AFK and Chat PWA client",
+  "name": "veltlauncher-pc",
+  "version": "1.5.1",
+  "description": "Ultra-lightweight Minecraft Java & Bedrock AFK and Chat desktop client (VeltLauncher)",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -27,7 +27,7 @@
     "dev": "node --watch src/server.js"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=18.0.0"
   },
   "dependencies": {
     "bedrock-protocol": "latest",
