@@ -1,0 +1,15 @@
+name: Keep Render Services Awake 24/7
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping VeltClient License Server & Discord Bot
+        run: |
+          curl -fsS --max-time 30 https://veltafk-license.onrender.com/ || true
+          curl -fsS --max-time 30 https://veltclient-bot.onrender.com/ || true
