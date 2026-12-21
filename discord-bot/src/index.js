@@ -543,15 +543,60 @@ client.on('interactionCreate', async (interaction) => {
         syncActiveUsersChannel().catch(() => {});
         return;
       }
-      if (customId === 'modal_adm_edit') {
+      if (customId === 'modal_adm_edit' || customId.startsWith('modal_adm_edit_')) {
         await interaction.deferReply({ ephemeral: true });
-        const key = interaction.fields.getTextInputValue('key').trim().toUpperCase();
-        const amount = Number(interaction.fields.getTextInputValue('amount').trim()) || 1;
-        const rawUnit = interaction.fields.getTextInputValue('unit').trim().toLowerCase();
-        const unit = ['minutes', 'hours', 'days', 'years', 'lifetime'].includes(rawUnit) ? rawUnit : 'days';
-        const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { amount, unit });
-        await interaction.editReply({ content: `Updated \`${data.key.key}\` → **${data.key.durationLabel}** (active immediately).` });
-        logAdminAudit('⏱️ Key Duration Edited', `**Key:** \`${data.key.key}\`\n**New Duration:** ${data.key.durationLabel}\n**By:** ${interaction.user}`, 0xe5a00d);
+        const key = customId.startsWith('modal_adm_edit_')
+          ? customId.slice('modal_adm_edit_'.length).trim().toUpperCase()
+          : interaction.fields.getTextInputValue('key').trim().toUpperCase();
+        const rawPlan = (interaction.fields.getTextInputValue('plan') || '').trim().toLowerCase();
+        const rawAds = (interaction.fields.getTextInputValue('ad_free') || 'keep').trim().toLowerCase();
+
+        const patch = {};
+        if (rawPlan && rawPlan !== 'keep' && rawPlan !== 'unchanged') {
+          if (rawPlan === 'lifetime' || rawPlan === 'forever') {
+            patch.unit = 'lifetime';
+            patch.amount = 1;
+          } else if (rawPlan === 'day' || rawPlan === '1d' || rawPlan === 'daily') {
+            patch.unit = 'days';
+            patch.amount = 1;
+          } else if (rawPlan === 'week' || rawPlan === '1w' || rawPlan === 'weekly') {
+            patch.unit = 'days';
+            patch.amount = 7;
+          } else if (rawPlan === 'month' || rawPlan === '1m' || rawPlan === 'monthly') {
+            patch.unit = 'days';
+            patch.amount = 30;
+          } else if (rawPlan === 'year' || rawPlan === '1y' || rawPlan === 'yearly') {
+            patch.unit = 'years';
+            patch.amount = 1;
+          } else {
+            const m = rawPlan.match(/^(\d+)\s*(min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|month|months|y|yr|yrs|year|years)$/);
+            if (m) {
+              const n = Number(m[1]) || 1;
+              const u = m[2];
+              if (u.startsWith('min')) { patch.unit = 'minutes'; patch.amount = n; }
+              else if (u.startsWith('h')) { patch.unit = 'hours'; patch.amount = n; }
+              else if (u.startsWith('w')) { patch.unit = 'days'; patch.amount = n * 7; }
+              else if (u.startsWith('mo')) { patch.unit = 'days'; patch.amount = n * 30; }
+              else if (u.startsWith('y')) { patch.unit = 'years'; patch.amount = n; }
+              else { patch.unit = 'days'; patch.amount = n; }
+            }
+          }
+        }
+        if (rawAds && rawAds !== 'keep' && rawAds !== 'unchanged') {
+          patch.adFree = !['ads', 'with-ads', 'with ads', 'no', 'false', 'on'].includes(rawAds);
+        }
+
+        const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, patch);
+        const adsLabel = data.key.adFree !== false ? 'Ad-Free Pro' : 'With Ads';
+        const label = data.key.note || data.key.mcUsername || data.key.key;
+        await interaction.editReply({
+          content: `✅ Updated **${label}** (\`${data.key.key}\`) → **${data.key.durationLabel}** · **${adsLabel}** (applies live on next heartbeat).`
+        });
+        logAdminAudit(
+          '⏱️ Active Plan / Ads Edited',
+          `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**Plan:** ${data.key.durationLabel}\n**Ads Mode:** ${adsLabel}\n**By:** ${interaction.user}`,
+          0xe5a00d
+        );
         syncActiveUsersChannel().catch(() => {});
         return;
       }
@@ -603,6 +648,35 @@ client.on('interactionCreate', async (interaction) => {
       }
       const { customId } = interaction;
       const selectedKey = interaction.values[0];
+      if (customId === 'sel_edit_key') {
+        const list = await licenseApi('GET', '/api/admin/keys');
+        const current = (list.keys || []).find((k) => k.key === selectedKey);
+        const curAds = current && current.adFree === false ? 'with-ads' : 'ad-free';
+        const modal = new ModalBuilder()
+          .setCustomId(`modal_adm_edit_${selectedKey}`)
+          .setTitle(`Edit Plan & Ads (${selectedKey.slice(-9)})`);
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('plan')
+              .setLabel('Plan (day/week/month/lifetime/7 days/keep)')
+              .setStyle(TextInputStyle.Short)
+              .setValue('keep')
+              .setPlaceholder('e.g. lifetime, month, week, day, 30 days, or keep')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('ad_free')
+              .setLabel('Ads Mode (ad-free / with-ads / keep)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(curAds)
+              .setRequired(true)
+          )
+        );
+        await interaction.showModal(modal);
+        return;
+      }
       if (customId === 'sel_revoke_key') {
         await interaction.deferUpdate();
         const list = await licenseApi('GET', '/api/admin/keys');
@@ -702,22 +776,31 @@ client.on('interactionCreate', async (interaction) => {
           return;
         }
         if (customId === 'adm_edit_key') {
-          const modal = new ModalBuilder().setCustomId('modal_adm_edit').setTitle('Modify Key Duration');
-          modal.addComponents(
-            new ActionRowBuilder().addComponents(
-              new TextInputBuilder().setCustomId('key').setLabel('Key Code').setStyle(TextInputStyle.Short).setPlaceholder('VELT-XXXX-XXXX-XXXX').setRequired(true)
-            ),
-            new ActionRowBuilder().addComponents(
-              new TextInputBuilder().setCustomId('amount').setLabel('New Amount (e.g. 1, 7, 30)').setStyle(TextInputStyle.Short).setValue('30').setRequired(true)
-            ),
-            new ActionRowBuilder().addComponents(
-              new TextInputBuilder().setCustomId('unit').setLabel('Unit (minutes/hours/days/years/lifetime)').setStyle(TextInputStyle.Short).setValue('days').setRequired(true)
-            ),
-            new ActionRowBuilder().addComponents(
-              new TextInputBuilder().setCustomId('ad_free').setLabel('Ads Mode (ad-free or with-ads)').setStyle(TextInputStyle.Short).setValue('ad-free').setRequired(true)
-            )
-          );
-          await interaction.showModal(modal);
+          await interaction.deferReply({ ephemeral: true });
+          const data = await licenseApi('GET', '/api/admin/keys');
+          const keys = (data.keys || []).filter((k) => !k.revoked).slice(0, 25);
+          if (!keys.length) {
+            await interaction.editReply({ content: 'No active or unused keys exist yet. Click **Generate Key** first.' });
+            return;
+          }
+          const menu = new StringSelectMenuBuilder()
+            .setCustomId('sel_edit_key')
+            .setPlaceholder('Tap an active user to edit their Plan & Ads...')
+            .addOptions(
+              keys.map((k) => {
+                const name = (k.note || k.mcUsername || k.key).slice(0, 65);
+                const adsTag = k.adFree !== false ? 'Ad-Free' : 'With Ads';
+                return {
+                  label: `${k.online ? '🟢' : '🔵'} ${name} · ${adsTag}`.slice(0, 100),
+                  description: `${k.durationLabel} · ${k.status} · ${k.key}`.slice(0, 100),
+                  value: k.key
+                };
+              })
+            );
+          await interaction.editReply({
+            content: 'Select an active user below to edit their **Plan (day / week / month / lifetime)** or **Ads Mode**:',
+            components: [new ActionRowBuilder().addComponents(menu)]
+          });
           return;
         }
         if (customId === 'adm_revoke_key') {
