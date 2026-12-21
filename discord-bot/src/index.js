@@ -242,6 +242,192 @@ function nextTicketNumber() {
   return count;
 }
 
+function isTicketChannel(ch) {
+  if (!ch || ch.type !== ChannelType.GuildText) return false;
+  if (ch.topic && /uid:\d+/.test(ch.topic)) return true;
+  const name = (ch.name || '').toLowerCase();
+  if (/^(setup-and-connection|bug-report|general-support|ticket)-/.test(name)) return true;
+  if (/ticket-\d+|＃\d+/.test(name)) return true;
+  return false;
+}
+
+async function ensureTicketLogsChannel(guild) {
+  const channels = await guild.channels.fetch();
+  const existing = channels.find(
+    (c) => c && c.type === ChannelType.GuildText && /ticket-logs|ticket-transcripts/i.test(c.name)
+  );
+  if (existing) return existing;
+  return ensurePrivateOwnerChannel(
+    guild,
+    /ticket-logs/i,
+    '📜│ticket-logs',
+    'Saved VeltLauncher support ticket HTML transcripts & closure logs'
+  );
+}
+
+async function fetchAllChannelMessages(ch, maxMessages = 1000) {
+  const all = [];
+  let lastId;
+  while (all.length < maxMessages) {
+    const batch = await ch.messages.fetch({ limit: 100, ...(lastId ? { before: lastId } : {}) });
+    if (!batch.size) break;
+    all.push(...batch.values());
+    lastId = batch.last().id;
+    if (batch.size < 100) break;
+  }
+  return all.reverse();
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildTicketTranscriptHtml(guild, ch, ordered, actorTag, reason) {
+  const rowsHtml = ordered
+    .map((m) => {
+      const ts = new Date(m.createdTimestamp).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+      const author = escapeHtml(m.author?.tag || m.author?.username || 'Unknown');
+      const botBadge = m.author?.bot ? '<span class="badge">BOT</span>' : '';
+      const text = m.content ? `<div class="msg-text">${escapeHtml(m.content).replace(/\n/g, '<br>')}</div>` : '';
+      const embedsHtml = (m.embeds || [])
+        .map((e) => {
+          const title = e.title ? `<div class="embed-title">${escapeHtml(e.title)}</div>` : '';
+          const desc = e.description ? `<div class="embed-desc">${escapeHtml(e.description).replace(/\n/g, '<br>')}</div>` : '';
+          const fields = (e.fields || [])
+            .map((f) => `<div class="embed-field"><strong>${escapeHtml(f.name)}:</strong> ${escapeHtml(f.value)}</div>`)
+            .join('');
+          return `<div class="embed">${title}${desc}${fields}</div>`;
+        })
+        .join('');
+      const filesHtml = [...(m.attachments?.values() || [])]
+        .map((a) => `<div class="attach">📎 <a href="${escapeHtml(a.url)}" target="_blank">${escapeHtml(a.name || a.url)}</a></div>`)
+        .join('');
+      return `<div class="msg"><div class="meta"><span class="author">${author}</span>${botBadge}<span class="ts">${ts}</span></div>${text}${embedsHtml}${filesHtml}</div>`;
+    })
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VeltLauncher Ticket Transcript — #${escapeHtml(ch.name)}</title>
+<style>
+  body { background:#0D0E12; color:#F2F3F5; font-family:Inter,Segoe UI,system-ui,sans-serif; margin:0; padding:24px; }
+  .wrap { max-width:920px; margin:0 auto; }
+  .hdr { background:#14161D; border:1px solid #262A36; border-left:4px solid #E5A00D; border-radius:12px; padding:18px 20px; margin-bottom:18px; }
+  .hdr h1 { margin:0 0 8px; font-size:20px; color:#E5A00D; }
+  .hdr .info { font-size:13px; color:#A8B0C2; line-height:1.6; }
+  .msg { background:#14161D; border:1px solid #1F2330; border-radius:10px; padding:12px 15px; margin-bottom:10px; }
+  .meta { display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:13px; }
+  .author { font-weight:700; color:#F7B731; }
+  .badge { background:#E5A00D; color:#0D0E12; font-size:10px; font-weight:800; padding:1px 6px; border-radius:4px; }
+  .ts { color:#7E8699; font-size:12px; margin-left:auto; }
+  .msg-text { font-size:14px; line-height:1.5; word-break:break-word; }
+  .embed { background:#1A1D27; border-left:3px solid #E5A00D; padding:8px 12px; border-radius:6px; margin-top:6px; font-size:13px; }
+  .embed-title { font-weight:700; color:#FFFFFF; margin-bottom:4px; }
+  .embed-desc { color:#C6CCD8; }
+  .embed-field { color:#C6CCD8; margin-top:4px; }
+  .attach { margin-top:6px; font-size:13px; }
+  .attach a { color:#4DA3FF; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <h1>🎫 VeltLauncher Support Transcript — #${escapeHtml(ch.name)}</h1>
+    <div class="info">
+      <strong>Server:</strong> ${escapeHtml(guild.name)}<br>
+      <strong>Topic:</strong> ${escapeHtml(ch.topic || 'N/A')}<br>
+      <strong>Saved / Closed By:</strong> ${escapeHtml(actorTag)}<br>
+      <strong>Reason:</strong> ${escapeHtml(reason || 'Resolved / No reason provided')}<br>
+      <strong>Total Messages:</strong> ${ordered.length} · <strong>Generated:</strong> ${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC
+    </div>
+  </div>
+  ${rowsHtml || '<div class="msg">No messages recorded in this ticket.</div>'}
+</div>
+</body>
+</html>`;
+}
+
+async function saveTicketTranscript(guild, ch, actorUser, reason = '', isClosing = false) {
+  const ordered = await fetchAllChannelMessages(ch, 1000);
+  const safeName = ch.name.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'ticket';
+  const fileName = `transcript-${safeName}.html`;
+  const html = buildTicketTranscriptHtml(guild, ch, ordered, actorUser.tag, reason);
+  const htmlBuf = Buffer.from(html, 'utf8');
+  const logsCh = await ensureTicketLogsChannel(guild).catch(() => null);
+
+  const uidMatch = ch.topic?.match(/uid:(\d+)/);
+  const openerId = uidMatch ? uidMatch[1] : null;
+
+  if (logsCh) {
+    const logFile = new AttachmentBuilder(htmlBuf, { name: fileName });
+    const logEmbed = new EmbedBuilder()
+      .setColor(isClosing ? 0x34c759 : 0xe5a00d)
+      .setTitle(isClosing ? '🔒 Ticket Closed · Transcript Saved' : '📄 Ticket Transcript Saved')
+      .addFields(
+        { name: 'Ticket Channel', value: `#${ch.name}`, inline: true },
+        { name: 'Opened By', value: openerId ? `<@${openerId}>` : 'Unknown', inline: true },
+        { name: isClosing ? 'Closed By' : 'Saved By', value: `${actorUser.tag} (<@${actorUser.id}>)`, inline: true },
+        { name: 'Messages', value: String(ordered.length), inline: true },
+        { name: 'Reason', value: reason || 'Resolved', inline: true }
+      )
+      .setFooter({ text: 'Open the attached .html file in any browser to view the full conversation' })
+      .setTimestamp();
+    await logsCh.send({ embeds: [logEmbed], files: [logFile] }).catch(() => {});
+  }
+
+  return { orderedCount: ordered.length, logsCh, htmlBuf, fileName, openerId };
+}
+
+async function closeTicketChannel(guild, ch, actorUser, { saveTranscript = true, reason = '' } = {}) {
+  const logsCh = await ensureTicketLogsChannel(guild).catch(() => null);
+  let savedInfo = null;
+
+  if (saveTranscript) {
+    savedInfo = await saveTicketTranscript(guild, ch, actorUser, reason, true);
+    if (savedInfo.openerId) {
+      try {
+        const opener = await client.users.fetch(savedInfo.openerId);
+        const dmFile = new AttachmentBuilder(savedInfo.htmlBuf, { name: savedInfo.fileName });
+        const dmEmbed = new EmbedBuilder()
+          .setColor(0xe5a00d)
+          .setTitle('📄 Your VeltLauncher Ticket Transcript')
+          .setDescription(
+            `Your support ticket **#${ch.name}** in **${guild.name}** was closed by **${actorUser.tag}**.\n` +
+              (reason ? `**Reason:** ${reason}\n` : '') +
+              `Attached is the full HTML transcript (${savedInfo.orderedCount} messages) — open it in your browser anytime.`
+          )
+          .setTimestamp();
+        await opener.send({ embeds: [dmEmbed], files: [dmFile] });
+      } catch {
+        // User has DMs disabled — transcript is already safely archived in #ticket-logs
+      }
+    }
+  } else if (logsCh) {
+    const closeEmbed = new EmbedBuilder()
+      .setColor(0xe5484d)
+      .setTitle('🗑️ Ticket Closed (No Transcript)')
+      .addFields(
+        { name: 'Channel', value: `#${ch.name}`, inline: true },
+        { name: 'Closed By', value: `${actorUser.tag} (<@${actorUser.id}>)`, inline: true },
+        { name: 'Reason', value: reason || 'Closed without transcript', inline: true }
+      )
+      .setTimestamp();
+    await logsCh.send({ embeds: [closeEmbed] }).catch(() => {});
+  }
+
+  setTimeout(() => {
+    ch?.delete(`Ticket closed by ${actorUser.tag}${reason ? `: ${reason}` : ''}`).catch(() => {});
+  }, 5000);
+
+  return savedInfo;
+}
+
 if (!TOKEN) {
   console.error('Missing DISCORD_TOKEN in .env. Copy .env.example to .env and paste your bot token.');
   process.exit(1);
@@ -388,7 +574,30 @@ const commands = [
     .setName('key-reset-device')
     .setDescription('Reset device/HWID lock on a key')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-    .addStringOption((o) => o.setName('key').setDescription('Key code (VELT-XXXX-XXXX-XXXX)').setRequired(true))
+    .addStringOption((o) => o.setName('key').setDescription('Key code (VELT-XXXX-XXXX-XXXX)').setRequired(true)),
+
+  // ---- TICKET MANAGEMENT COMMANDS ----
+  new SlashCommandBuilder()
+    .setName('close')
+    .setDescription('Close this support ticket and save a full HTML transcript')
+    .addStringOption((o) => o.setName('reason').setDescription('Optional reason for closing the ticket'))
+    .addBooleanOption((o) => o.setName('save_transcript').setDescription('Save full HTML transcript to #ticket-logs & DM opener (default: true)')),
+
+  new SlashCommandBuilder()
+    .setName('transcript')
+    .setDescription('Save a full HTML transcript of this ticket without closing it'),
+
+  new SlashCommandBuilder()
+    .setName('ticket-add')
+    .setDescription('[Staff] Add a member to the current ticket channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .addUserOption((o) => o.setName('member').setDescription('Member to add to this ticket').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('ticket-remove')
+    .setDescription('[Staff] Remove a member from the current ticket channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .addUserOption((o) => o.setName('member').setDescription('Member to remove from this ticket').setRequired(true))
 ].map((c) => c.toJSON()).concat(allInOneCommands);
 
 const client = new Client({
@@ -924,10 +1133,17 @@ client.on('interactionCreate', async (interaction) => {
           new ButtonBuilder()
             .setCustomId('ticket_close_save')
             .setLabel('Close & Save Transcript')
+            .setEmoji('🔒')
             .setStyle(ButtonStyle.Primary),
+          new ButtonBuilder()
+            .setCustomId('ticket_transcript')
+            .setLabel('Save Transcript')
+            .setEmoji('📄')
+            .setStyle(ButtonStyle.Secondary),
           new ButtonBuilder()
             .setCustomId('ticket_close_nosave')
             .setLabel('Close Without Saving')
+            .setEmoji('🗑️')
             .setStyle(ButtonStyle.Danger)
         );
 
@@ -951,85 +1167,36 @@ client.on('interactionCreate', async (interaction) => {
         return;
       }
 
-      if (customId === 'ticket_close' || customId === 'ticket_close_save' || customId === 'ticket_close_nosave') {
-        const saveTranscript = customId === 'ticket_close_save';
+      if (customId === 'ticket_transcript') {
         await interaction.deferReply();
+        const ch = interaction.channel;
+        if (!isTicketChannel(ch)) {
+          await interaction.editReply({ content: 'This button can only be used inside a support ticket channel.' });
+          return;
+        }
+        const saved = await saveTicketTranscript(guild, ch, user, 'Manual transcript snapshot', false);
+        const file = new AttachmentBuilder(saved.htmlBuf, { name: saved.fileName });
+        await interaction.editReply({
+          content: `📄 Saved full HTML transcript (**${saved.orderedCount}** messages)${saved.logsCh ? ` to ${saved.logsCh}` : ''}:`,
+          files: [file]
+        });
+        return;
+      }
+
+      if (customId === 'ticket_close' || customId === 'ticket_close_save' || customId === 'ticket_close_nosave') {
+        const saveTranscript = customId !== 'ticket_close_nosave';
+        await interaction.deferReply();
+        const ch = interaction.channel;
+        if (!isTicketChannel(ch)) {
+          await interaction.editReply({ content: 'This channel is not a support ticket.' });
+          return;
+        }
         await interaction.editReply({
           content: saveTranscript
-            ? 'Saving transcript to **#ticket-logs** (and DMing you a copy) — closing in 3 seconds...'
-            : 'Closing ticket without saving transcript in 3 seconds...'
+            ? '🔒 Saving full HTML transcript to **#ticket-logs** (and DMing the opener) — closing ticket in **5 seconds**...'
+            : '🗑️ Closing ticket without saving transcript in **5 seconds**...'
         });
-
-        const ch = interaction.channel;
-        const channels = await guild.channels.fetch();
-        const logsCh = channels.find((c) => c && c.type === ChannelType.GuildText && /ticket-logs/i.test(c.name));
-
-        if (ch) {
-          if (saveTranscript) {
-            const fetched = await ch.messages.fetch({ limit: 100 });
-            const ordered = [...fetched.values()].reverse();
-            const lines = ordered.map((m) => {
-              const ts = new Date(m.createdTimestamp).toISOString();
-              const body = m.content || (m.embeds.length ? `[Embed: ${m.embeds[0].title || 'embed'}]` : '[Attachment]');
-              return `[${ts}] ${m.author.tag}: ${body}`;
-            });
-            const transcriptText =
-              `VeltLauncher Ticket Transcript\nChannel: #${ch.name}\nTopic: ${ch.topic || 'N/A'}\nClosed By: ${user.tag}\nMessages: ${ordered.length}\n` +
-              `----------------------------------------\n` +
-              lines.join('\n') +
-              '\n';
-
-            const transcriptBuf = Buffer.from(transcriptText, 'utf8');
-
-            if (logsCh) {
-              const logFile = new AttachmentBuilder(transcriptBuf, { name: `${ch.name}-transcript.txt` });
-              const closeEmbed = new EmbedBuilder()
-                .setColor(0x34c759)
-                .setTitle(`Ticket Closed (Transcript Saved)`)
-                .addFields(
-                  { name: 'Channel', value: `#${ch.name}`, inline: true },
-                  { name: 'Closed By', value: `${user.tag} (<@${user.id}>)`, inline: true },
-                  { name: 'Messages', value: String(ordered.length), inline: true }
-                )
-                .setTimestamp();
-              await logsCh.send({ embeds: [closeEmbed], files: [logFile] }).catch(() => {});
-            }
-
-            // DM the ticket transcript to the member who opened the ticket
-            const uidMatch = ch.topic?.match(/uid:(\d+)/);
-            const openerId = uidMatch ? uidMatch[1] : null;
-            if (openerId) {
-              try {
-                const opener = await client.users.fetch(openerId);
-                const dmFile = new AttachmentBuilder(transcriptBuf, { name: `${ch.name}-transcript.txt` });
-                const dmEmbed = new EmbedBuilder()
-                  .setColor(0xe5a00d)
-                  .setTitle(`Your VeltLauncher Ticket Transcript`)
-                  .setDescription(
-                    `Your ticket **#${ch.name}** in **${guild.name}** has been closed by ${user.tag}.\nAttached is a copy of your conversation transcript.`
-                  )
-                  .setTimestamp();
-                await opener.send({ embeds: [dmEmbed], files: [dmFile] });
-              } catch {
-                // User has DMs disabled — already safely archived in #ticket-logs
-              }
-            }
-          } else if (logsCh) {
-            const closeEmbed = new EmbedBuilder()
-              .setColor(0xe5484d)
-              .setTitle(`Ticket Closed (No Transcript)`)
-              .addFields(
-                { name: 'Channel', value: `#${ch.name}`, inline: true },
-                { name: 'Closed By', value: `${user.tag} (<@${user.id}>)`, inline: true }
-              )
-              .setTimestamp();
-            await logsCh.send({ embeds: [closeEmbed] }).catch(() => {});
-          }
-        }
-
-        setTimeout(() => {
-          ch?.delete('Ticket closed').catch(() => {});
-        }, 3000);
+        await closeTicketChannel(guild, ch, user, { saveTranscript });
         return;
       }
     } catch (err) {
@@ -1061,6 +1228,66 @@ client.on('interactionCreate', async (interaction) => {
         )
         .setTimestamp();
       await interaction.reply({ embeds: [embed] });
+      return;
+    }
+
+    if (commandName === 'close' || commandName === 'transcript') {
+      const ch = interaction.channel;
+      if (!isTicketChannel(ch)) {
+        await interaction.reply({ content: 'This command can only be used inside a support ticket channel.', ephemeral: true });
+        return;
+      }
+      const isOpener = Boolean(ch.topic?.includes(`uid:${interaction.user.id}`));
+      if (!isAuthorized(interaction) && !isOpener) {
+        await interaction.reply({ content: 'Only Staff or the ticket opener can run this command.', ephemeral: true });
+        return;
+      }
+      await interaction.deferReply();
+      if (commandName === 'transcript') {
+        const saved = await saveTicketTranscript(guild, ch, interaction.user, 'Saved via /transcript', false);
+        const file = new AttachmentBuilder(saved.htmlBuf, { name: saved.fileName });
+        await interaction.editReply({
+          content: `📄 Saved full HTML transcript (**${saved.orderedCount}** messages)${saved.logsCh ? ` to ${saved.logsCh}` : ''}:`,
+          files: [file]
+        });
+        return;
+      }
+      const reason = interaction.options.getString('reason') || '';
+      const saveTranscript = interaction.options.getBoolean('save_transcript') ?? true;
+      await interaction.editReply({
+        content: saveTranscript
+          ? `🔒 Saving full HTML transcript to **#ticket-logs** (and DMing the opener)${reason ? ` · Reason: **${reason}**` : ''} — closing ticket in **5 seconds**...`
+          : `🗑️ Closing ticket without saving transcript${reason ? ` · Reason: **${reason}**` : ''} in **5 seconds**...`
+      });
+      await closeTicketChannel(guild, ch, interaction.user, { saveTranscript, reason });
+      return;
+    }
+
+    if (commandName === 'ticket-add' || commandName === 'ticket-remove') {
+      if (!isAuthorized(interaction)) {
+        await interaction.reply({ content: 'Admin or Owner permission required.', ephemeral: true });
+        return;
+      }
+      const ch = interaction.channel;
+      if (!isTicketChannel(ch)) {
+        await interaction.reply({ content: 'This command can only be used inside a support ticket channel.', ephemeral: true });
+        return;
+      }
+      const targetUser = interaction.options.getUser('member', true);
+      if (commandName === 'ticket-add') {
+        await ch.permissionOverwrites.edit(targetUser.id, {
+          ViewChannel: true,
+          SendMessages: true,
+          AttachFiles: true,
+          ReadMessageHistory: true
+        });
+        await interaction.reply({ content: `✅ Added ${targetUser} to this ticket.` });
+      } else {
+        await ch.permissionOverwrites.delete(targetUser.id).catch(async () => {
+          await ch.permissionOverwrites.edit(targetUser.id, { ViewChannel: false });
+        });
+        await interaction.reply({ content: `🚫 Removed ${targetUser} from this ticket.` });
+      }
       return;
     }
 

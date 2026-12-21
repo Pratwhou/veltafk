@@ -32,7 +32,12 @@ import org.cloudburstmc.math.vector.Vector3f
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption
 import org.cloudburstmc.protocol.bedrock.BedrockClientSession
+import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec
 import org.cloudburstmc.protocol.bedrock.codec.v1001.Bedrock_v1001
+import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168
+import org.cloudburstmc.protocol.bedrock.codec.v2169.Bedrock_v2169
+import org.cloudburstmc.protocol.bedrock.codec.v2193.Bedrock_v2193
+import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225
 import org.cloudburstmc.protocol.bedrock.data.auth.AuthType
 import org.cloudburstmc.protocol.bedrock.data.auth.CertificateChainPayload
 import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData
@@ -56,7 +61,7 @@ import org.cloudburstmc.protocol.bedrock.packet.SetLocalPlayerAsInitializedPacke
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket
 import org.cloudburstmc.protocol.bedrock.packet.TextPacket
 import org.cloudburstmc.protocol.bedrock.util.EncryptionUtils
-import org.cloudburstmc.protocol.common.PacketSignal
+import org.cloudburstmc.protocol.bedrock.packet.PacketSignal
 import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
@@ -70,12 +75,27 @@ import kotlin.math.sin
 
 /**
  * Native Android Minecraft Bedrock Edition engine (RakNet UDP + Xbox Live MSA Auth).
+ * Supports Bedrock 26.30 through 26.60 via AllayMC multi-version codecs with automatic
+ * version fallback if a server requests a newer or older protocol within that range.
  */
 class BedrockClientEngine(
     private val context: Context,
     private val callbacks: EngineCallbacks
 ) {
-    private val codec = Bedrock_v1001.CODEC
+    private val supportedCodecs: List<BedrockCodec> = listOf(
+        Bedrock_v2193.CODEC, // 1.26.50 (proto 2193) — native RakNet, right inside 26.40–26.71
+        Bedrock_v2225.CODEC, // 1.26.60 (proto 2225)
+        Bedrock_v2169.CODEC, // 1.26.45 (proto 2169)
+        Bedrock_v2168.CODEC, // 1.26.40 (proto 2168)
+        Bedrock_v1001.CODEC  // 1.26.30 (proto 1001)
+    )
+
+    @Volatile private var activeCodecIndex: Int = 0
+    private val triedCodecIndices = mutableSetOf<Int>()
+    @Volatile private var switchedCodecForRetry: Boolean = false
+
+    private val codec: BedrockCodec
+        get() = supportedCodecs[activeCodecIndex.coerceIn(0, supportedCodecs.lastIndex)]
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         val msg = throwable.message ?: throwable.javaClass.simpleName
         callbacks.onMsaCode(null)
@@ -119,11 +139,73 @@ class BedrockClientEngine(
         if (isConnected) restartCommandLoopJobs()
     }
 
+    private fun pickInitialCodecIndex(requestedVersion: String): Int {
+        val v = requestedVersion.trim().lowercase()
+        if (v.isBlank()) return 0 // Default: 1.26.50 (proto 2193)
+        return when {
+            v.contains("26.60") || v.contains("2225") -> 1
+            v.contains("26.50") || v.contains("2193") -> 0
+            v.contains("26.45") || v.contains("2169") -> 2
+            v.contains("26.40") || v.contains("26.41") || v.contains("26.42") || v.contains("26.43") || v.contains("26.44") || v.contains("2168") -> 3
+            v.contains("26.30") || v.contains("1001") -> 4
+            else -> 0
+        }
+    }
+
+    private fun tryNextCodecOnMismatch(reasonText: String): Boolean {
+        val lower = reasonText.lowercase()
+        val isClientOld = lower.contains("outdated client") || lower.contains("outdated bedrock client") || lower.contains("login_failed_client_old")
+        val isServerOld = lower.contains("outdated server") || lower.contains("login_failed_server_old")
+        val isVersionHint = lower.contains("supports the following bedrock version") || lower.contains("unsupported protocol")
+        if (!isClientOld && !isServerOld && !isVersionHint) return false
+
+        val preferredOrder = when {
+            isClientOld -> listOf(1, 0, 2, 3) // Try 26.60 first, then 26.50/26.45/26.40
+            isServerOld -> listOf(2, 3, 4, 0) // Step down toward 26.45/26.40/26.30
+            else -> listOf(1, 0, 2, 3, 4)
+        }
+        val nextIdx = preferredOrder.firstOrNull { it !in triedCodecIndices && it != activeCodecIndex } ?: return false
+        activeCodecIndex = nextIdx
+        triedCodecIndices.add(nextIdx)
+        switchedCodecForRetry = true
+        val nextCodec = supportedCodecs[nextIdx]
+        log("NET", "Version mismatch ($reasonText) — auto-switching to Bedrock ${nextCodec.minecraftVersion} (proto ${nextCodec.protocolVersion})")
+        callbacks.onChat(
+            ChatLine(
+                plain = "Auto-switching Bedrock protocol to ${nextCodec.minecraftVersion} (proto ${nextCodec.protocolVersion})...",
+                isSystem = true
+            )
+        )
+        val srv = currentServer ?: return false
+        scope.launch {
+            delay(600L)
+            if (!manualDisconnect) {
+                connectInternal(srv, afkSettings, forceFreshAuth = false, resetCodecSearch = false)
+            }
+        }
+        return true
+    }
+
     fun connect(server: ServerEntry, settings: AfkSettings, forceFreshAuth: Boolean = false) {
+        connectInternal(server, settings, forceFreshAuth = forceFreshAuth, resetCodecSearch = true)
+    }
+
+    private fun connectInternal(
+        server: ServerEntry,
+        settings: AfkSettings,
+        forceFreshAuth: Boolean,
+        resetCodecSearch: Boolean
+    ) {
         disconnectInternal("Switching servers...", isManual = false)
         manualDisconnect = false
+        switchedCodecForRetry = false
         currentServer = server
         afkSettings = settings
+        if (resetCodecSearch) {
+            triedCodecIndices.clear()
+            activeCodecIndex = 0 // Default: 1.26.50 (proto 2193) — auto-switches on mismatch
+            triedCodecIndices.add(activeCodecIndex)
+        }
         tabPlayers.clear()
         callbacks.onPlayers(emptyList())
         stats = PlayerStats()
@@ -297,10 +379,21 @@ class BedrockClientEngine(
             }
 
             override fun handle(packet: PlayStatusPacket): PacketSignal {
-                if (packet.status == PlayStatusPacket.Status.PLAYER_SPAWN && runtimeEntityId != 0L) {
-                    val initPkt = SetLocalPlayerAsInitializedPacket()
-                    initPkt.runtimeEntityId = runtimeEntityId
-                    sess.sendPacket(initPkt)
+                when (packet.status) {
+                    PlayStatusPacket.Status.PLAYER_SPAWN -> {
+                        if (runtimeEntityId != 0L) {
+                            val initPkt = SetLocalPlayerAsInitializedPacket()
+                            initPkt.runtimeEntityId = runtimeEntityId
+                            sess.sendPacket(initPkt)
+                        }
+                    }
+                    PlayStatusPacket.Status.LOGIN_FAILED_CLIENT_OLD -> {
+                        if (tryNextCodecOnMismatch("LOGIN_FAILED_CLIENT_OLD")) return PacketSignal.HANDLED
+                    }
+                    PlayStatusPacket.Status.LOGIN_FAILED_SERVER_OLD -> {
+                        if (tryNextCodecOnMismatch("LOGIN_FAILED_SERVER_OLD")) return PacketSignal.HANDLED
+                    }
+                    else -> {}
                 }
                 return PacketSignal.HANDLED
             }
@@ -358,8 +451,8 @@ class BedrockClientEngine(
                 return PacketSignal.HANDLED
             }
 
-            override fun onDisconnect(reason: CharSequence) {
-                handleDisconnected(reason.toString().ifBlank { "Connection closed" })
+            override fun onDisconnect(reason: String) {
+                handleDisconnected(reason.ifBlank { "Connection closed" })
             }
         }
     }
@@ -367,6 +460,10 @@ class BedrockClientEngine(
     private fun handleDisconnected(reasonText: String) {
         stopLoops()
         cleanupNetty()
+        if (switchedCodecForRetry) return
+        if (!manualDisconnect && tryNextCodecOnMismatch(reasonText)) {
+            return
+        }
         log("DISC", "Bedrock disconnected: $reasonText")
         callbacks.onChat(ChatLine(plain = "Disconnected: $reasonText", isSystem = true, isError = !manualDisconnect))
         if (manualDisconnect) {
