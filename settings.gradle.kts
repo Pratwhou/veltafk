@@ -26,6 +26,9 @@ dependencyResolutionManagement {
     maven("https://repo.opencollab.dev/main/") {
       name = "opencollab"
     }
+    maven("https://repo.opencollab.dev/maven-snapshots/") {
+      name = "opencollab-snapshots"
+    }
   }
 }
 

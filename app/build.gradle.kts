@@ -12,14 +12,15 @@ android {
     applicationId = "com.pratwhou.veltafk"
     minSdk = 26
     targetSdk = 36
-    versionCode = 13
-    versionName = "1.1.0"
+    versionCode = 17
+    versionName = "1.2.2"
   }
 
   buildTypes {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
+      signingConfig = signingConfigs.getByName("debug")
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
@@ -85,7 +86,13 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.mcprotocollib) {
     exclude(group = "org.cloudburstmc.math", module = "api")
+    exclude(group = "com.nukkitx.fastutil")
   }
+  implementation(libs.bedrock.connection) {
+    exclude(group = "io.netty", module = "netty-transport-native-epoll")
+    exclude(group = "io.netty", module = "netty-transport-native-kqueue")
+  }
+  implementation(libs.minecraft.auth)
 
   testImplementation(libs.junit)
 }

@@ -22,11 +22,14 @@ import com.pratwhou.pocketcraft.auth.MicrosoftAuthClient
 import com.pratwhou.pocketcraft.data.ConfigStore
 import com.pratwhou.pocketcraft.model.AfkSettings
 import com.pratwhou.pocketcraft.model.ChatLine
+import com.pratwhou.pocketcraft.model.CommandLoop
 import com.pratwhou.pocketcraft.model.ConnectionState
 import com.pratwhou.pocketcraft.model.InventorySlot
 import com.pratwhou.pocketcraft.model.LicenseUiState
 import com.pratwhou.pocketcraft.model.LogEntry
+import com.pratwhou.pocketcraft.model.MinimapGrid
 import com.pratwhou.pocketcraft.model.MsaCodePrompt
+import com.pratwhou.pocketcraft.model.OnlinePlayer
 import com.pratwhou.pocketcraft.model.PlayerStats
 import com.pratwhou.pocketcraft.model.PocketCraftUiState
 import com.pratwhou.pocketcraft.model.RadarEntity
@@ -118,6 +121,7 @@ object PocketCraftController {
         val client = MicrosoftAuthClient(cfgStore)
         authClient = client
         engine = MinecraftClientEngine(
+            context = ctx,
             authClient = client,
             callbacks = object : EngineCallbacks {
                 override fun onStateChanged(state: ConnectionState, message: String, username: String?) {
@@ -130,7 +134,8 @@ object PocketCraftController {
                             statusMessage = message,
                             lastError = if (isFailure) message else if (state == ConnectionState.ONLINE) null else cur.lastError,
                             username = username ?: cur.username,
-                            activeServer = if (state == ConnectionState.DISCONNECTED) null else cur.activeServer
+                            activeServer = if (state == ConnectionState.DISCONNECTED) null else cur.activeServer,
+                            players = if (state == ConnectionState.DISCONNECTED) emptyList() else cur.players
                         )
                     }
                     syncServiceState(state)
@@ -156,8 +161,16 @@ object PocketCraftController {
                     PocketCraftService.updateLiveNotification(ctx, _uiState.value)
                 }
 
+                override fun onPlayers(players: List<OnlinePlayer>) {
+                    _uiState.update { it.copy(players = players) }
+                }
+
                 override fun onEntities(entities: List<RadarEntity>) {
                     _uiState.update { it.copy(entities = entities) }
+                }
+
+                override fun onMinimap(grid: MinimapGrid) {
+                    _uiState.update { it.copy(minimap = grid) }
                 }
 
                 override fun onInventory(slots: Map<Int, InventorySlot>) {
@@ -169,6 +182,7 @@ object PocketCraftController {
                 }
             }
         )
+        engine?.updateCommandLoops(loadedConfig.commandLoops)
     }
 
     private fun syncServiceState(state: ConnectionState) {
@@ -312,10 +326,12 @@ object PocketCraftController {
             it.copy(
                 activeServer = server,
                 chat = emptyList(),
+                players = emptyList(),
                 lastError = null,
                 username = cachedUser ?: it.username
             )
         }
+        engine?.updateCommandLoops(_uiState.value.config.commandLoops)
         engine?.connect(server, _uiState.value.config.afk, forceFreshAuth = forceFreshAuth)
     }
 
@@ -411,6 +427,10 @@ object PocketCraftController {
     fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) = engine?.moveStep(forward, strafe, jump)
     fun turn(deltaYaw: Float, deltaPitch: Float) = engine?.turn(deltaYaw, deltaPitch)
     fun swingArm() = engine?.swingArm()
+    fun useItem() = engine?.useItem()
+    fun dropItem(fullStack: Boolean = false) = engine?.dropItem(fullStack)
+    fun swapHands() = engine?.swapHands()
+    fun respawn() = engine?.respawn()
 
     fun toggleSneak() {
         val next = !_uiState.value.sneaking
@@ -460,6 +480,35 @@ object PocketCraftController {
         val nextCfg = cur.copy(macros = cur.macros.filterNot { it == cmd })
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
+    }
+
+    fun addCommandLoop(command: String, intervalSec: Int) {
+        val trimmed = command.trim()
+        if (trimmed.isEmpty()) return
+        val cur = _uiState.value.config
+        val nextLoops = cur.commandLoops + CommandLoop(command = trimmed, intervalSec = intervalSec.coerceAtLeast(1), enabled = true)
+        val nextCfg = cur.copy(commandLoops = nextLoops)
+        store?.saveConfig(nextCfg)
+        _uiState.update { it.copy(config = nextCfg) }
+        engine?.updateCommandLoops(nextLoops)
+    }
+
+    fun toggleCommandLoop(id: String, enabled: Boolean) {
+        val cur = _uiState.value.config
+        val nextLoops = cur.commandLoops.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        val nextCfg = cur.copy(commandLoops = nextLoops)
+        store?.saveConfig(nextCfg)
+        _uiState.update { it.copy(config = nextCfg) }
+        engine?.updateCommandLoops(nextLoops)
+    }
+
+    fun deleteCommandLoop(id: String) {
+        val cur = _uiState.value.config
+        val nextLoops = cur.commandLoops.filterNot { it.id == id }
+        val nextCfg = cur.copy(commandLoops = nextLoops)
+        store?.saveConfig(nextCfg)
+        _uiState.update { it.copy(config = nextCfg) }
+        engine?.updateCommandLoops(nextLoops)
     }
 
     fun updateAfk(transform: (AfkSettings) -> AfkSettings) {

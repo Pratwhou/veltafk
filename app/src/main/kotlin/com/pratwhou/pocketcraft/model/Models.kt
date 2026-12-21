@@ -23,11 +23,19 @@ data class ServerEntry(
 data class AfkSettings(
     val autoReconnect: Boolean = true,
     val reconnectDelaySec: Int = 10,
-    val antiAfk: Boolean = true,
+    val antiAfk: Boolean = false,
     val lowHpDisconnect: Boolean = false,
     val lowHpThreshold: Int = 6,
     val keywordAlert: Boolean = false,
     val keywords: List<String> = listOf("admin", "mod", "whisper")
+)
+
+@Serializable
+data class CommandLoop(
+    val id: String = UUID.randomUUID().toString(),
+    val command: String,
+    val intervalSec: Int = 60,
+    val enabled: Boolean = true
 )
 
 @Serializable
@@ -42,6 +50,7 @@ data class AppConfig(
         )
     ),
     val macros: List<String> = listOf("/home", "/spawn", "/bal", "/tpa", "/warp"),
+    val commandLoops: List<CommandLoop> = emptyList(),
     val afk: AfkSettings = AfkSettings()
 )
 
@@ -103,7 +112,15 @@ data class RadarEntity(
 data class InventorySlot(
     val slot: Int,
     val itemId: Int,
-    val count: Int
+    val count: Int,
+    val name: String = ""
+)
+
+data class MinimapGrid(
+    val originX: Int = 0,
+    val originZ: Int = 0,
+    val size: Int = 0,
+    val colors: IntArray = IntArray(0)
 )
 
 data class LogEntry(
@@ -111,6 +128,14 @@ data class LogEntry(
     val timestampMs: Long = System.currentTimeMillis(),
     val level: String = "INFO",
     val message: String
+)
+
+data class OnlinePlayer(
+    val uuid: String,
+    val name: String,
+    val displayName: String? = null,
+    val pingMs: Int = 0,
+    val listed: Boolean = true
 )
 
 @Serializable
@@ -145,7 +170,9 @@ data class PocketCraftUiState(
     val stats: PlayerStats = PlayerStats(),
     val chat: List<ChatLine> = emptyList(),
     val logs: List<LogEntry> = emptyList(),
+    val players: List<OnlinePlayer> = emptyList(),
     val entities: List<RadarEntity> = emptyList(),
+    val minimap: MinimapGrid = MinimapGrid(),
     val inventory: Map<Int, InventorySlot> = emptyMap(),
     val selectedHotbar: Int = 0,
     val radarPaused: Boolean = false,

@@ -1,16 +1,22 @@
 package com.pratwhou.pocketcraft.protocol
 
+import android.content.Context
 import com.pratwhou.pocketcraft.auth.MicrosoftAuthClient
 import com.pratwhou.pocketcraft.model.AfkSettings
 import com.pratwhou.pocketcraft.model.ChatLine
+import com.pratwhou.pocketcraft.model.CommandLoop
 import com.pratwhou.pocketcraft.model.ConnectionState
 import com.pratwhou.pocketcraft.model.InventorySlot
 import com.pratwhou.pocketcraft.model.LogEntry
+import com.pratwhou.pocketcraft.model.MinimapGrid
 import com.pratwhou.pocketcraft.model.MsaCodePrompt
+import com.pratwhou.pocketcraft.model.OnlinePlayer
 import com.pratwhou.pocketcraft.model.PlayerStats
 import com.pratwhou.pocketcraft.model.RadarEntity
 import com.pratwhou.pocketcraft.model.ServerEdition
 import com.pratwhou.pocketcraft.model.ServerEntry
+import io.netty.buffer.Unpooled
+import org.cloudburstmc.math.vector.Vector3i
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,10 +46,17 @@ import org.geysermc.mcprotocollib.network.event.session.SessionAdapter
 import org.geysermc.mcprotocollib.network.factory.ClientNetworkSessionFactory
 import org.geysermc.mcprotocollib.network.packet.Packet
 import org.geysermc.mcprotocollib.protocol.MinecraftProtocol
+import org.geysermc.mcprotocollib.protocol.codec.MinecraftTypes
+import org.geysermc.mcprotocollib.protocol.data.game.ClientCommand
+import org.geysermc.mcprotocollib.protocol.data.game.PlayerListEntryAction
 import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus
+import org.geysermc.mcprotocollib.protocol.data.game.entity.`object`.Direction
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.HandPreference
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction
 import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType
+import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack
+import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ChatVisibility
 import org.geysermc.mcprotocollib.protocol.data.game.setting.ParticleStatus
 import org.geysermc.mcprotocollib.protocol.data.game.setting.SkinPart
@@ -60,6 +73,8 @@ import org.geysermc.mcprotocollib.protocol.packet.cookie.clientbound.Clientbound
 import org.geysermc.mcprotocollib.protocol.packet.cookie.serverbound.ServerboundCookieResponsePacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerInfoRemovePacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerInfoUpdatePacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundSystemChatPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundAddEntityPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundMoveEntityPosPacket
@@ -71,8 +86,10 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.play
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetContentPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetSlotPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundChunkBatchFinishedPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelChunkWithLightPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatCommandPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundClientCommandPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundClientTickEndPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundPlayerLoadedPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket
@@ -80,13 +97,17 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.Serve
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosRotPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerRotPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerStatusOnlyPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSwingPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemPacket
 import java.time.Instant
 import java.util.BitSet
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 interface EngineCallbacks {
@@ -95,15 +116,19 @@ interface EngineCallbacks {
     fun onChat(line: ChatLine)
     fun onLog(entry: LogEntry)
     fun onStats(stats: PlayerStats)
+    fun onPlayers(players: List<OnlinePlayer>)
     fun onEntities(entities: List<RadarEntity>)
+    fun onMinimap(grid: MinimapGrid)
     fun onInventory(slots: Map<Int, InventorySlot>)
     fun onAlert(title: String, message: String)
 }
 
 class MinecraftClientEngine(
+    private val context: Context,
     private val authClient: MicrosoftAuthClient,
     private val callbacks: EngineCallbacks
 ) {
+    private val bedrockEngine = BedrockClientEngine(context, callbacks)
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         val msg = throwable.message ?: throwable.javaClass.simpleName
         callbacks.onMsaCode(null)
@@ -115,13 +140,19 @@ class MinecraftClientEngine(
     @Volatile private var session: ClientSession? = null
     @Volatile private var currentServer: ServerEntry? = null
     @Volatile private var afkSettings: AfkSettings = AfkSettings()
+    @Volatile private var commandLoops: List<CommandLoop> = emptyList()
     @Volatile private var manualDisconnect = false
     @Volatile private var lowHpTriggered = false
     @Volatile private var radarPaused = false
     @Volatile private var sneaking = false
+    @Volatile private var actionSeq = 1
+
+    private class ChunkSurface(val blocks: IntArray, val heights: IntArray)
 
     private var stats = PlayerStats()
+    private val tabPlayers = ConcurrentHashMap<UUID, OnlinePlayer>()
     private val entities = ConcurrentHashMap<Int, RadarEntity>()
+    private val chunkSurfaces = ConcurrentHashMap<Long, ChunkSurface>()
     private val inventory = ConcurrentHashMap<Int, InventorySlot>()
 
     private var connectJob: Job? = null
@@ -129,6 +160,7 @@ class MinecraftClientEngine(
     private var radarJob: Job? = null
     private var tickJob: Job? = null
     private var reconnectJob: Job? = null
+    private val loopJobs = mutableListOf<Job>()
     private var antiAfkSign = 1f
     @Volatile private var sentPlayerLoaded = false
     private val srvHttp = OkHttpClient.Builder()
@@ -193,33 +225,68 @@ class MinecraftClientEngine(
 
     fun updateAfkSettings(settings: AfkSettings) {
         afkSettings = settings
+        bedrockEngine.updateAfkSettings(settings)
+    }
+
+    fun updateCommandLoops(loops: List<CommandLoop>) {
+        commandLoops = loops
+        bedrockEngine.updateCommandLoops(loops)
+        if (session?.isConnected == true) {
+            restartCommandLoopJobs()
+        }
+    }
+
+    private fun restartCommandLoopJobs() {
+        synchronized(loopJobs) {
+            loopJobs.forEach { it.cancel() }
+            loopJobs.clear()
+            for (loop in commandLoops) {
+                if (!loop.enabled || loop.command.isBlank()) continue
+                val delayMs = loop.intervalSec.coerceAtLeast(1) * 1000L
+                val job = scope.launch {
+                    delay(delayMs)
+                    while (isActive && session?.isConnected == true) {
+                        sendChat(loop.command)
+                        log("LOOP", "Ran '${loop.command}' (every ${loop.intervalSec}s)")
+                        delay(delayMs)
+                    }
+                }
+                loopJobs.add(job)
+            }
+        }
     }
 
     fun setRadarPaused(paused: Boolean) {
         radarPaused = paused
         if (!paused) {
             callbacks.onEntities(entities.values.toList())
+            emitMinimap()
         }
     }
 
     fun connect(server: ServerEntry, settings: AfkSettings, forceFreshAuth: Boolean = false) {
         disconnectInternal("Switching servers...", isManual = false)
+        bedrockEngine.disconnect("Switching servers...")
         manualDisconnect = false
         lowHpTriggered = false
         currentServer = server
         afkSettings = settings
         entities.clear()
+        tabPlayers.clear()
+        chunkSurfaces.clear()
+        callbacks.onPlayers(emptyList())
+        callbacks.onMinimap(MinimapGrid())
         inventory.clear()
         stats = PlayerStats()
 
+        if (server.edition == ServerEdition.BEDROCK) {
+            bedrockEngine.updateCommandLoops(commandLoops)
+            bedrockEngine.connect(server, settings, forceFreshAuth = forceFreshAuth)
+            return
+        }
+
         connectJob = scope.launch {
             try {
-                if (server.edition == ServerEdition.BEDROCK) {
-                    val msg = "Native Bedrock (RakNet UDP) engine is coming in the next update. Switch this server to Java Edition (or use your server's Java port) to connect right now."
-                    callbacks.onChat(ChatLine(plain = msg, isSystem = true, isError = true))
-                    callbacks.onStateChanged(ConnectionState.DISCONNECTED, msg)
-                    return@launch
-                }
                 callbacks.onStateChanged(ConnectionState.AUTHENTICATING, "Signing into Microsoft account...")
                 val auth = authClient.authenticate(
                     accountLabel = server.accountLabel,
@@ -251,6 +318,8 @@ class MinecraftClientEngine(
                     .setProtocol(protocol)
                     .create()
                 tcp.setFlag(BuiltinFlags.ATTEMPT_SRV_RESOLVE, false)
+                tcp.setFlag(BuiltinFlags.READ_TIMEOUT, 60)
+                tcp.setFlag(BuiltinFlags.WRITE_TIMEOUT, 30)
                 session = tcp
 
                 tcp.addListener(object : SessionAdapter() {
@@ -315,6 +384,7 @@ class MinecraftClientEngine(
     fun disconnect(reason: String = "Disconnected by user") {
         manualDisconnect = true
         disconnectInternal(reason, isManual = true)
+        bedrockEngine.disconnect(reason)
         callbacks.onMsaCode(null)
         callbacks.onStateChanged(ConnectionState.DISCONNECTED, reason)
     }
@@ -335,28 +405,19 @@ class MinecraftClientEngine(
 
     private fun startLoops() {
         stopLoops()
-        antiAfkJob = scope.launch {
-            while (isActive) {
-                delay(45_000L)
-                if (afkSettings.antiAfk && session?.isConnected == true) {
-                    antiAfkSign = -antiAfkSign
-                    val nudgedYaw = stats.yaw + antiAfkSign * 6f
-                    stats = stats.copy(yaw = nudgedYaw)
-                    sendRotation(nudgedYaw, stats.pitch)
-                }
-            }
-        }
         radarJob = scope.launch {
             while (isActive) {
                 delay(500L)
                 if (!radarPaused && session?.isConnected == true) {
                     callbacks.onEntities(entities.values.toList())
+                    emitMinimap()
                 }
             }
         }
+        restartCommandLoopJobs()
         tickJob = scope.launch {
             while (isActive) {
-                delay(250L)
+                delay(1000L)
                 val s = session
                 if (s?.isConnected == true && sentPlayerLoaded) {
                     try {
@@ -376,6 +437,10 @@ class MinecraftClientEngine(
         antiAfkJob = null
         radarJob = null
         tickJob = null
+        synchronized(loopJobs) {
+            loopJobs.forEach { it.cancel() }
+            loopJobs.clear()
+        }
     }
 
     private fun handlePacket(sess: Session, packet: Packet, username: String) {
@@ -466,6 +531,10 @@ class MinecraftClientEngine(
                 }
             }
 
+            is ClientboundLevelChunkWithLightPacket -> {
+                decodeChunkSurface(packet.x, packet.z, packet.chunkData)
+            }
+
             is ClientboundSetHealthPacket -> {
                 stats = stats.copy(
                     health = packet.health.coerceAtLeast(0f),
@@ -511,6 +580,53 @@ class MinecraftClientEngine(
                     ?: packet.content
                 val clean = text.trim()
                 if (clean.isNotEmpty()) emitIncomingChat(clean)
+            }
+
+            is ClientboundPlayerInfoUpdatePacket -> {
+                val actions = packet.actions
+                for (entry in packet.entries) {
+                    val id = entry.profileId ?: continue
+                    val existing = tabPlayers[id]
+                    var name = existing?.name ?: entry.profile?.name ?: id.toString().take(8)
+                    var displayName = existing?.displayName
+                    var pingMs = existing?.pingMs ?: 0
+                    var listed = existing?.listed ?: true
+
+                    if (actions.contains(PlayerListEntryAction.ADD_PLAYER)) {
+                        entry.profile?.name?.takeIf { it.isNotBlank() }?.let { name = it }
+                        listed = entry.isListed
+                        pingMs = entry.latency
+                        entry.displayName?.let {
+                            val plain = componentToPlain(it).trim()
+                            if (plain.isNotEmpty()) displayName = plain
+                        }
+                    }
+                    if (actions.contains(PlayerListEntryAction.UPDATE_LISTED)) {
+                        listed = entry.isListed
+                    }
+                    if (actions.contains(PlayerListEntryAction.UPDATE_LATENCY)) {
+                        pingMs = entry.latency
+                    }
+                    if (actions.contains(PlayerListEntryAction.UPDATE_DISPLAY_NAME)) {
+                        displayName = entry.displayName?.let { componentToPlain(it).trim().ifBlank { null } }
+                    }
+
+                    tabPlayers[id] = OnlinePlayer(
+                        uuid = id.toString(),
+                        name = name,
+                        displayName = displayName,
+                        pingMs = pingMs,
+                        listed = listed
+                    )
+                }
+                emitPlayers()
+            }
+
+            is ClientboundPlayerInfoRemovePacket -> {
+                for (id in packet.profileIds) {
+                    tabPlayers.remove(id)
+                }
+                emitPlayers()
             }
 
             is ClientboundAddEntityPacket -> {
@@ -567,7 +683,7 @@ class MinecraftClientEngine(
                     inventory.clear()
                     packet.items.forEachIndexed { idx, stack ->
                         if (stack != null && stack.amount > 0) {
-                            inventory[idx] = InventorySlot(idx, stack.id, stack.amount)
+                            inventory[idx] = InventorySlot(idx, stack.id, stack.amount, extractItemName(stack))
                         }
                     }
                     callbacks.onInventory(inventory.toMap())
@@ -580,12 +696,19 @@ class MinecraftClientEngine(
                     if (stack == null || stack.amount <= 0) {
                         inventory.remove(packet.slot)
                     } else {
-                        inventory[packet.slot] = InventorySlot(packet.slot, stack.id, stack.amount)
+                        inventory[packet.slot] = InventorySlot(packet.slot, stack.id, stack.amount, extractItemName(stack))
                     }
                     callbacks.onInventory(inventory.toMap())
                 }
             }
         }
+    }
+
+    private fun emitPlayers() {
+        val list = tabPlayers.values
+            .filter { it.listed }
+            .sortedBy { (it.displayName ?: it.name).lowercase() }
+        callbacks.onPlayers(list)
     }
 
     private fun emitIncomingChat(plain: String) {
@@ -617,6 +740,10 @@ class MinecraftClientEngine(
     }
 
     fun sendChat(message: String) {
+        if (bedrockEngine.isConnected) {
+            bedrockEngine.sendChat(message)
+            return
+        }
         val trimmed = message.trim()
         val sess = session ?: return
         if (trimmed.isEmpty() || !sess.isConnected) return
@@ -644,6 +771,10 @@ class MinecraftClientEngine(
     }
 
     fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) {
+        if (bedrockEngine.isConnected) {
+            bedrockEngine.moveStep(forward, strafe, jump)
+            return
+        }
         val sess = session ?: return
         if (!sess.isConnected) return
         val speed = if (sneaking) 0.14 else 0.35
@@ -672,6 +803,10 @@ class MinecraftClientEngine(
     }
 
     fun turn(deltaYaw: Float, deltaPitch: Float) {
+        if (bedrockEngine.isConnected) {
+            bedrockEngine.turn(deltaYaw, deltaPitch)
+            return
+        }
         val nextYaw = ((stats.yaw + deltaYaw + 180f) % 360f + 360f) % 360f - 180f
         val nextPitch = (stats.pitch + deltaPitch).coerceIn(-89f, 89f)
         stats = stats.copy(yaw = nextYaw, pitch = nextPitch)
@@ -714,6 +849,150 @@ class MinecraftClientEngine(
                 sess.send(ServerboundSetCarriedItemPacket(clamped))
             } catch (_: Exception) {
             }
+        }
+    }
+
+    fun useItem() {
+        val sess = session ?: return
+        if (!sess.isConnected) return
+        scope.launch {
+            try {
+                sess.send(ServerboundUseItemPacket(Hand.MAIN_HAND, actionSeq++, stats.yaw, stats.pitch))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun dropItem(fullStack: Boolean = false) {
+        val sess = session ?: return
+        if (!sess.isConnected) return
+        scope.launch {
+            try {
+                val act = if (fullStack) PlayerAction.DROP_ITEM_STACK else PlayerAction.DROP_ITEM
+                sess.send(ServerboundPlayerActionPacket(act, Vector3i.ZERO, Direction.DOWN, 0))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun swapHands() {
+        val sess = session ?: return
+        if (!sess.isConnected) return
+        scope.launch {
+            try {
+                sess.send(ServerboundPlayerActionPacket(PlayerAction.SWAP_HANDS, Vector3i.ZERO, Direction.DOWN, 0))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun respawn() {
+        val sess = session ?: return
+        if (!sess.isConnected) return
+        scope.launch {
+            try {
+                sess.send(ServerboundClientCommandPacket(ClientCommand.RESPAWN))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun extractItemName(stack: ItemStack): String {
+        val custom = try {
+            val comps = stack.dataComponentsPatch
+            val comp = comps?.get(DataComponentTypes.CUSTOM_NAME)
+                ?: comps?.get(DataComponentTypes.ITEM_NAME)
+            comp?.let { componentToPlain(it).trim().ifBlank { null } }
+        } catch (_: Throwable) {
+            null
+        }
+        return MinecraftCatalog.resolveItemName(stack.id, custom)
+    }
+
+    private fun chunkKey(cx: Int, cz: Int): Long = (cx.toLong() shl 32) or (cz.toLong() and 0xFFFFFFFFL)
+
+    private fun decodeChunkSurface(chunkX: Int, chunkZ: Int, raw: ByteArray?) {
+        if (raw == null || raw.isEmpty()) return
+        try {
+            val buf = Unpooled.wrappedBuffer(raw)
+            try {
+                val blocks = IntArray(256)
+                val heights = IntArray(256) { -64 }
+                var sectionIndex = 0
+                val minSectionY = -4 // Standard Overworld (-64..319)
+                while (buf.isReadable && sectionIndex < 24) {
+                    val section = MinecraftTypes.readChunkSection(buf, 16, 16)
+                    if (!section.isBlockCountEmpty) {
+                        val baseY = (minSectionY + sectionIndex) * 16
+                        for (lx in 0..15) {
+                            for (lz in 0..15) {
+                                for (ly in 15 downTo 0) {
+                                    val stateId = section.getBlock(lx, ly, lz)
+                                    if (stateId != 0) {
+                                        val idx = (lz shl 4) or lx
+                                        val wy = baseY + ly
+                                        if (wy >= heights[idx]) {
+                                            blocks[idx] = stateId
+                                            heights[idx] = wy
+                                        }
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    sectionIndex++
+                }
+                if (chunkSurfaces.size > 64) {
+                    val pcx = floor(stats.x / 16.0).toInt()
+                    val pcz = floor(stats.z / 16.0).toInt()
+                    chunkSurfaces.keys.removeIf { k ->
+                        val kx = (k shr 32).toInt()
+                        val kz = k.toInt()
+                        kotlin.math.abs(kx - pcx) > 5 || kotlin.math.abs(kz - pcz) > 5
+                    }
+                }
+                chunkSurfaces[chunkKey(chunkX, chunkZ)] = ChunkSurface(blocks, heights)
+            } finally {
+                buf.release()
+            }
+        } catch (_: Throwable) {
+            // Skip malformed or custom-height dimension chunks cleanly without impacting AFK stability
+        }
+    }
+
+    private fun emitMinimap() {
+        if (chunkSurfaces.isEmpty()) return
+        val radius = 16
+        val size = radius * 2 + 1
+        val px = floor(stats.x).toInt()
+        val py = floor(stats.y).toInt()
+        val pz = floor(stats.z).toInt()
+        val colors = IntArray(size * size)
+        var hasAny = false
+        for (dz in -radius..radius) {
+            val wz = pz + dz
+            val cz = wz shr 4
+            val lz = wz and 15
+            val rowOff = (dz + radius) * size
+            for (dx in -radius..radius) {
+                val wx = px + dx
+                val cx = wx shr 4
+                val lx = wx and 15
+                val surface = chunkSurfaces[chunkKey(cx, cz)]
+                if (surface != null) {
+                    val idx = (lz shl 4) or lx
+                    val stateId = surface.blocks[idx]
+                    val y = surface.heights[idx]
+                    colors[rowOff + dx + radius] = MinecraftCatalog.blockStateToMapColor(stateId, y, py)
+                    if (stateId != 0) hasAny = true
+                } else {
+                    colors[rowOff + dx + radius] = 0xFF16181D.toInt()
+                }
+            }
+        }
+        if (hasAny) {
+            callbacks.onMinimap(MinimapGrid(originX = px - radius, originZ = pz - radius, size = size, colors = colors))
         }
     }
 

@@ -25,6 +25,14 @@
 -dontwarn java.lang.invoke.**
 -dontwarn sun.misc.**
 
-# OkHttp
+# OkHttp & Bedrock Auth / JOSE
+-keep class net.raphimc.** { *; }
+-keep class net.lenni0451.** { *; }
+-keep class org.jose4j.** { *; }
+-dontwarn net.raphimc.**
+-dontwarn net.lenni0451.**
+-dontwarn org.jose4j.**
+-dontwarn java.awt.**
+-dontwarn javax.naming.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
