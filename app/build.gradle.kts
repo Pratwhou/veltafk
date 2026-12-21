@@ -12,8 +12,8 @@ android {
     applicationId = "com.pratwhou.veltclient"
     minSdk = 26
     targetSdk = 36
-    versionCode = 18
-    versionName = "1.3.0"
+    versionCode = 21
+    versionName = "1.4.0"
   }
 
   buildTypes {
@@ -70,6 +70,7 @@ dependencies {
   implementation(composeBom)
 
   implementation(libs.androidx.core.ktx)
+  implementation("androidx.fragment:fragment:1.8.5")
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -93,6 +94,7 @@ dependencies {
     exclude(group = "io.netty", module = "netty-transport-native-kqueue")
   }
   implementation(libs.minecraft.auth)
+  implementation(libs.play.services.ads)
 
   testImplementation(libs.junit)
 }

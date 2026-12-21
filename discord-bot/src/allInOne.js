@@ -341,6 +341,47 @@ export function registerAllInOne(client) {
   client.on('messageCreate', async (message) => {
     if (message.author.bot || !message.guild) return;
 
+    // 0. Anti-Spam Honeypot / Trap Channel (Soft-Ban: ban + purge 1h messages + unban)
+    const chName = (message.channel?.name || '').toLowerCase();
+    if (/anti-spam-trap|spam-trap|honeypot|do-not-type/.test(chName)) {
+      const isStaff =
+        message.member?.permissions?.has(PermissionFlagsBits.Administrator) ||
+        message.member?.permissions?.has(PermissionFlagsBits.BanMembers) ||
+        message.member?.permissions?.has(PermissionFlagsBits.KickMembers);
+      if (!isStaff) {
+        const offender = message.author;
+        const snippet = (message.content || '[attachment/embed]').slice(0, 300);
+        await message.delete().catch(() => {});
+        await offender
+          .send(
+            `⚠️ You were **soft-banned** (kicked and recent messages cleared) from **${message.guild.name}** because you sent a message in the **Anti-Spam Trap** channel. If your account was compromised, please secure it with 2FA before rejoining.`
+          )
+          .catch(() => {});
+        try {
+          await message.guild.members.ban(offender.id, {
+            deleteMessageSeconds: 3600,
+            reason: 'VeltClient Anti-Spam Trap triggered (soft-ban)'
+          });
+          await message.guild.members.unban(offender.id, 'VeltClient Anti-Spam Trap soft-ban complete');
+          sendModLog(
+            message.guild,
+            '🍯 Anti-Spam Trap Triggered (Soft-Banned)',
+            `**User:** ${offender.tag} (\`${offender.id}\`)\n**Channel:** ${message.channel}\n**Action:** Soft-banned (banned + purged last 1h of messages across server + immediately unbanned)\n**Message:** ${snippet}`,
+            0xed4245
+          );
+        } catch (err) {
+          await message.member?.kick('VeltClient Anti-Spam Trap triggered').catch(() => {});
+          sendModLog(
+            message.guild,
+            '🍯 Anti-Spam Trap Triggered (Kicked)',
+            `**User:** ${offender.tag} (\`${offender.id}\`)\n**Channel:** ${message.channel}\n**Message:** ${snippet}\n**Note:** ${err.message}`,
+            0xed4245
+          );
+        }
+        return;
+      }
+    }
+
     // 1. Clear AFK if author speaks; notify if author pings an AFK user
     if (db.afk[message.author.id]) {
       delete db.afk[message.author.id];

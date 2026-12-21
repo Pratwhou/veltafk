@@ -153,7 +153,7 @@ fun PocketCraftApp() {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (!state.license.licensed) {
+        if (!state.license.licensed && !state.freeMode) {
             LicenseActivationScreen(state = state)
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -174,6 +174,10 @@ fun PocketCraftApp() {
                         NavTab.CONTROLS -> ControlsTab(state = state)
                         NavTab.AFK -> InventoryAfkTab(state = state)
                     }
+                }
+
+                if (state.freeMode && !state.license.licensed) {
+                    AdMobBannerBar(onRemoveAds = { PocketCraftController.openUpgradeScreen() })
                 }
 
                 BottomNavBar(
@@ -713,7 +717,7 @@ private fun ConnectTab(state: PocketCraftUiState) {
 
                 if (edition == ServerEdition.BEDROCK) {
                     Text(
-                        text = "Bedrock native RakNet UDP support is scheduled for the next engine build. Java Edition (and Geyser servers via Java port) connects live today.",
+                        text = "Native Bedrock (RakNet UDP) connects live using your Xbox Live Microsoft account. Default port is 19132.",
                         color = BedrockPurple,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp
@@ -1635,7 +1639,10 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
                 }
             }
         }
-        SectionHeader(title = "ACCESS LICENSE", trailing = state.license.durationLabel ?: "Active")
+        SectionHeader(
+            title = "ACCESS LICENSE",
+            trailing = if (state.license.licensed) (state.license.durationLabel ?: "Ad-Free Pro") else "Free (Ads)"
+        )
 
         Panel {
             Row(
@@ -1643,28 +1650,54 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = state.license.key,
-                        color = InkPrimary,
-                        fontSize = 12.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    val expiryText = when {
-                        state.license.lifetime -> "Lifetime Access"
-                        state.license.expiresAtMs != null -> {
-                            val remMin = ((state.license.expiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
-                            if (remMin < 60) "${remMin}m remaining"
-                            else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining"
-                            else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining"
+                if (state.license.licensed) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = state.license.key,
+                            color = InkPrimary,
+                            fontSize = 12.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val expiryText = when {
+                            state.license.lifetime -> "Lifetime Ad-Free Pro"
+                            state.license.expiresAtMs != null -> {
+                                val remMin = ((state.license.expiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+                                if (remMin < 60) "${remMin}m remaining · Ad-Free"
+                                else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining · Ad-Free"
+                                else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining · Ad-Free"
+                            }
+                            else -> state.license.durationLabel ?: "Ad-Free Pro"
                         }
-                        else -> state.license.durationLabel ?: "Active"
+                        Text(expiryText, color = SignalOnline, fontSize = 11.5.sp)
                     }
-                    Text(expiryText, color = SignalOnline, fontSize = 11.5.sp)
-                }
-                TextButton(onClick = { PocketCraftController.deactivateLicense() }) {
-                    Text("Switch Key", color = DangerInk, fontSize = 12.sp)
+                    TextButton(onClick = { PocketCraftController.deactivateLicense() }) {
+                        Text("Switch Key", color = DangerInk, fontSize = 12.sp)
+                    }
+                } else {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Free Version (With Ads)", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Buy an Ad-Free Pro key in our Discord", color = InkSecondary, fontSize = 11.5.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { PocketCraftController.openUpgradeScreen() }) {
+                            Text("Enter Key", color = InkSecondary, fontSize = 11.5.sp)
+                        }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(VeltAdIds.DISCORD_INVITE_URL))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Buy Ad-Free", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
@@ -1677,6 +1710,7 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
 
 @Composable
 private fun LicenseActivationScreen(state: PocketCraftUiState) {
+    val context = LocalContext.current
     var keyInput by remember(state.license.key) { mutableStateOf(state.license.key) }
     var serverUrl by remember(state.license.serverUrl) { mutableStateOf(state.license.serverUrl) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -1741,9 +1775,44 @@ private fun LicenseActivationScreen(state: PocketCraftUiState) {
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = if (state.license.checking) "Verifying Key..." else "Activate VeltClient",
+                        text = if (state.license.checking) "Verifying Key..." else "Activate Ad-Free Pro",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
+                    )
+                }
+
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(VeltAdIds.DISCORD_INVITE_URL))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Buy Ad-Free Version (Join Discord)",
+                        color = WarmAmber,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
+
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    onClick = { PocketCraftController.enterFreeMode() },
+                    border = BorderStroke(1.dp, HairlineStrong),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Continue Free (With Ads)",
+                        color = InkSecondary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
                     )
                 }
 

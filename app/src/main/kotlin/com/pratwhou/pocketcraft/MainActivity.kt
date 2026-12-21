@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.google.android.gms.ads.MobileAds
 import com.pratwhou.pocketcraft.service.PocketCraftController
 import com.pratwhou.pocketcraft.ui.PocketCraftApp
 import com.pratwhou.pocketcraft.ui.theme.PocketCraftTheme
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PocketCraftController.init(applicationContext)
+        runCatching { MobileAds.initialize(this) {} }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

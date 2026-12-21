@@ -160,6 +160,7 @@ data class LicenseUiState(
 
 data class PocketCraftUiState(
     val license: LicenseUiState = LicenseUiState(),
+    val freeMode: Boolean = false,
     val config: AppConfig = AppConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val statusMessage: String = "Idle — pick a server to connect",

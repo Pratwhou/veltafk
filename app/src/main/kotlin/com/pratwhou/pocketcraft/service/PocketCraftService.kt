@@ -230,6 +230,7 @@ object PocketCraftController {
                 )
                 _uiState.update {
                     it.copy(
+                        freeMode = false,
                         license = LicenseUiState(
                             licensed = true,
                             key = res.key,
@@ -260,12 +261,21 @@ object PocketCraftController {
         }
     }
 
+    fun enterFreeMode() {
+        _uiState.update { it.copy(freeMode = true, license = it.license.copy(error = null)) }
+    }
+
+    fun openUpgradeScreen() {
+        _uiState.update { it.copy(freeMode = false) }
+    }
+
     fun deactivateLicense() {
         heartbeatJob?.cancel()
         disconnect()
         store?.clearLicense()
         _uiState.update {
             it.copy(
+                freeMode = false,
                 license = LicenseUiState(serverUrl = it.license.serverUrl)
             )
         }
@@ -317,8 +327,8 @@ object PocketCraftController {
 
     fun connect(server: ServerEntry, forceFreshAuth: Boolean = false) {
         if (appContext == null) return
-        if (!_uiState.value.license.licensed) {
-            _uiState.update { it.copy(lastError = "Activate a valid VeltClient key first.") }
+        if (!_uiState.value.license.licensed && !_uiState.value.freeMode) {
+            _uiState.update { it.copy(lastError = "Activate a valid VeltClient key or continue in Free Mode.") }
             return
         }
         val cachedUser = store?.loadAuthToken(server.accountLabel)?.username

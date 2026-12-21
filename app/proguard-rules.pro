@@ -36,3 +36,6 @@
 -dontwarn javax.naming.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# Google Mobile Ads (AdMob)
+-dontwarn com.google.android.gms.**
