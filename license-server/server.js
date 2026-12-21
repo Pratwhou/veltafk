@@ -281,4 +281,11 @@ app.get('/', (_req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[VeltAFK License] Running on http://localhost:${PORT}`);
+  // Mutual 4-minute keep-alive ping to keep VeltClient Discord bot awake 24/7 on Render
+  const botUrl = (process.env.BOT_KEEPALIVE_URL || 'https://veltclient-bot.onrender.com/').trim();
+  if (botUrl) {
+    setInterval(() => {
+      fetch(botUrl).catch(() => {});
+    }, 4 * 60 * 1000);
+  }
 });
