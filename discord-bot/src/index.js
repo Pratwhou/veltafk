@@ -1,0 +1,1371 @@
+﻿import 'dotenv/config';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import {
+  allInOneCommands,
+  handleAllInOneButton,
+  handleAllInOneCommand,
+  registerAllInOne
+} from './allInOne.js';
+import {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  Client,
+  EmbedBuilder,
+  GatewayIntentBits,
+  ModalBuilder,
+  PermissionFlagsBits,
+  REST,
+  Routes,
+  SlashCommandBuilder,
+  StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle
+} from 'discord.js';
+
+const TOKEN = process.env.DISCORD_TOKEN?.trim();
+const GUILD_ID = process.env.GUILD_ID?.trim();
+const OWNER_ID = process.env.OWNER_ID?.trim();
+const LICENSE_API = (process.env.LICENSE_SERVER_URL || 'http://localhost:4000').trim().replace(/\/$/, '');
+const LICENSE_ADMIN_SECRET = (process.env.LICENSE_ADMIN_SECRET || 'veltafk-admin-2026').trim();
+const COUNTER_FILE = path.resolve('ticket-counter.json');
+
+async function licenseApi(method, endpoint, body) {
+  const res = await fetch(`${LICENSE_API}${endpoint}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Secret': LICENSE_ADMIN_SECRET
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+let activeUsersMsgId = null;
+let seededOnlineState = false;
+const lastOnlineKeys = new Set();
+
+async function ensurePrivateOwnerChannel(guild, namePattern, createName, topic) {
+  const channels = await guild.channels.fetch();
+  let ch = channels.find((c) => c && c.type === ChannelType.GuildText && namePattern.test(c.name));
+  if (ch) return ch;
+  const adminCh = channels.find((c) => c && c.type === ChannelType.GuildText && /admin-console/i.test(c.name));
+  const roles = await guild.roles.fetch();
+  const ownerRole = roles.find((r) => /^owner$/i.test(r.name));
+  const overwrites = [
+    { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+    {
+      id: client.user.id,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory]
+    }
+  ];
+  if (OWNER_ID) {
+    const ownerMember = await guild.members.fetch(OWNER_ID).catch(() => null);
+    if (ownerMember) {
+      overwrites.push({
+        id: ownerMember.id,
+        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory]
+      });
+    }
+  }
+  if (ownerRole) {
+    overwrites.push({
+      id: ownerRole.id,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory]
+    });
+  }
+  ch = await guild.channels.create({
+    name: createName,
+    type: ChannelType.GuildText,
+    parent: adminCh?.parentId || null,
+    topic,
+    permissionOverwrites: overwrites
+  });
+  console.log(`[AdminChannels] Created private channel #${ch.name}`);
+  return ch;
+}
+
+async function logAdminAudit(title, description, color = 0xe5a00d) {
+  try {
+    if (!GUILD_ID) return;
+    const guild = await client.guilds.fetch(GUILD_ID);
+    const logsCh = await ensurePrivateOwnerChannel(
+      guild,
+      /admin-logs/i,
+      '📜│admin-logs',
+      'Private audit log of every key generated, edited, revoked, and user online/offline event'
+    );
+    const embed = new EmbedBuilder()
+      .setColor(color)
+      .setTitle(title)
+      .setDescription(description)
+      .setTimestamp();
+    await logsCh.send({ embeds: [embed] });
+  } catch (err) {
+    console.error('[AdminLogs] Audit error:', err.message);
+  }
+}
+
+async function syncActiveUsersChannel() {
+  if (!GUILD_ID) return;
+  const guild = await client.guilds.fetch(GUILD_ID);
+  const usersCh = await ensurePrivateOwnerChannel(
+    guild,
+    /active-users/i,
+    '👥│active-users',
+    'Private Owner-only live page listing the name of every VeltClient user & active key holder'
+  );
+  // Ensure #📜│admin-logs exists right away too
+  await ensurePrivateOwnerChannel(
+    guild,
+    /admin-logs/i,
+    '📜│admin-logs',
+    'Private audit log of every key generated, edited, revoked, and user online/offline event'
+  );
+
+  const data = await licenseApi('GET', '/api/admin/keys');
+  const s = data.stats || { total: 0, online: 0, active: 0, unused: 0, expired: 0, revoked: 0 };
+  const keys = data.keys || [];
+  const members = await guild.members.fetch().catch(() => null);
+  const resolveMention = (note) => {
+    if (!note) return null;
+    if (/^<@!?\d+>$/.test(note.trim())) return note.trim();
+    if (!members) return null;
+    const clean = note.trim().replace(/^@/, '').toLowerCase();
+    const hit = members.find(
+      (m) =>
+        m.user.username.toLowerCase() === clean ||
+        m.displayName.toLowerCase() === clean ||
+        (m.user.globalName && m.user.globalName.toLowerCase() === clean)
+    );
+    return hit ? `<@${hit.id}>` : null;
+  };
+
+  // Log REAL Minecraft online / offline transitions to #📜│admin-logs
+  // (Only count as online when actually connected to a Minecraft server, and seed silently on startup)
+  const isActuallyOnline = (k) => Boolean(k.online && k.connectionState === 'ONLINE');
+  const nowOnline = new Set(keys.filter(isActuallyOnline).map((k) => k.key));
+  if (seededOnlineState) {
+    for (const k of keys) {
+      const liveNow = isActuallyOnline(k);
+      if (liveNow && !lastOnlineKeys.has(k.key)) {
+        const who = k.mcUsername || k.note || k.key;
+        logAdminAudit('🟢 User Connected to Server', `**${who}** (\`${k.key}\`) joined \`${k.serverHost || 'Minecraft'}\`.`, 0x3ba55c);
+      } else if (!liveNow && lastOnlineKeys.has(k.key)) {
+        const who = k.mcUsername || k.note || k.key;
+        logAdminAudit('⚫ User Disconnected', `**${who}** (\`${k.key}\`) left the server.`, 0x747f8d);
+      }
+    }
+  }
+  seededOnlineState = true;
+  lastOnlineKeys.clear();
+  for (const k of nowOnline) lastOnlineKeys.add(k);
+
+  const onlineList = keys.filter(isActuallyOnline);
+  const onlineNames = onlineList.map((k) => {
+    const mention = resolveMention(k.note);
+    const label = mention ? `${mention} (${k.note})` : k.note ? `**${k.note}**` : '*User*';
+    return `🟢 ${label}${k.mcUsername ? ` · MC: **${k.mcUsername}**` : ''}${k.serverHost ? ` on \`${k.serverHost}\`` : ''}`;
+  });
+  const activeKeys = keys.filter((k) => k.status === 'active' && !k.online);
+  const activeLines = activeKeys.map((k) => {
+    const mention = resolveMention(k.note);
+    const label = mention ? `${mention} (${k.note})` : k.note ? `**${k.note}**` : '*Unassigned*';
+    const mc = k.mcUsername ? ` · MC: **${k.mcUsername}**` : '';
+    return `🔵 ${label}${mc} — \`${k.key}\` · ${k.durationLabel}`;
+  });
+  const otherKeys = keys.filter((k) => k.status !== 'active' && !k.online && !k.revoked);
+  const otherLines = otherKeys.slice(0, 15).map((k) => {
+    const icon = k.status === 'unused' ? '⚪' : '🟠';
+    const mention = resolveMention(k.note);
+    const label = mention ? `${mention} (${k.note})` : k.note ? `**${k.note}**` : '*Unassigned*';
+    return `${icon} ${label} — \`${k.key}\` · ${k.durationLabel} · \`${k.status}\``;
+  });
+
+  const sections = [];
+  sections.push(
+    '**Online Right Now:**\n' +
+      (onlineNames.length ? onlineNames.join('\n') : '*Nobody online right now.*')
+  );
+  sections.push(
+    '**Active Key Holders:**\n' +
+      (activeLines.length ? activeLines.join('\n') : '*No other active key holders.*')
+  );
+  if (otherLines.length) {
+    sections.push('**Unused / Expired Keys:**\n' + otherLines.join('\n'));
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(0xe5a00d)
+    .setTitle('👥 VeltClient Users Directory')
+    .setDescription(sections.join('\n\n'))
+    .setFooter({ text: `Total Keys: ${s.total} · Auto-refreshes every 60s · Audit log in #📜│admin-logs` })
+    .setTimestamp();
+
+  if (activeUsersMsgId) {
+    const existing = await usersCh.messages.fetch(activeUsersMsgId).catch(() => null);
+    if (existing) {
+      await existing.edit({ embeds: [embed] });
+      return;
+    }
+  }
+  const recent = await usersCh.messages.fetch({ limit: 10 });
+  const botMsg = recent.find((m) => m.author.id === client.user.id);
+  if (botMsg) {
+    activeUsersMsgId = botMsg.id;
+    await botMsg.edit({ embeds: [embed] });
+  } else {
+    const sent = await usersCh.send({ embeds: [embed] });
+    activeUsersMsgId = sent.id;
+  }
+}
+
+function nextTicketNumber() {
+  let count = 0;
+  try {
+    if (fs.existsSync(COUNTER_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(COUNTER_FILE, 'utf8'));
+      count = Number(parsed.count) || 0;
+    }
+  } catch {}
+  count += 1;
+  try {
+    fs.writeFileSync(COUNTER_FILE, JSON.stringify({ count }, null, 2));
+  } catch {}
+  return count;
+}
+
+if (!TOKEN) {
+  console.error('Missing DISCORD_TOKEN in .env. Copy .env.example to .env and paste your bot token.');
+  process.exit(1);
+}
+
+const commands = [
+  new SlashCommandBuilder()
+    .setName('serverinfo')
+    .setDescription('Show server member, channel, and role stats'),
+
+  new SlashCommandBuilder()
+    .setName('announce')
+    .setDescription('Post a styled embed announcement in a channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addStringOption((o) => o.setName('title').setDescription('Announcement title').setRequired(true))
+    .addStringOption((o) => o.setName('message').setDescription('Announcement body').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (defaults to current)')),
+
+  new SlashCommandBuilder()
+    .setName('create-channel')
+    .setDescription('Create a new text, voice, or category channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .addStringOption((o) => o.setName('name').setDescription('Channel name').setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('type')
+        .setDescription('Channel type')
+        .addChoices(
+          { name: 'Text', value: 'text' },
+          { name: 'Voice', value: 'voice' },
+          { name: 'Category', value: 'category' }
+        )
+    ),
+
+  new SlashCommandBuilder()
+    .setName('delete-channel')
+    .setDescription('Delete a channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .addChannelOption((o) => o.setName('channel').setDescription('Channel to delete').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('create-role')
+    .setDescription('Create a new role with optional hex color')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+    .addStringOption((o) => o.setName('name').setDescription('Role name').setRequired(true))
+    .addStringOption((o) => o.setName('color').setDescription('Hex color e.g. #10b981')),
+
+  new SlashCommandBuilder()
+    .setName('assign-role')
+    .setDescription('Assign or remove a role on a member')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+    .addUserOption((o) => o.setName('member').setDescription('Target member').setRequired(true))
+    .addRoleOption((o) => o.setName('role').setDescription('Role to toggle').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('purge')
+    .setDescription('Bulk delete 1–100 recent messages in this channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addIntegerOption((o) =>
+      o.setName('count').setDescription('Number of messages (1-100)').setMinValue(1).setMaxValue(100).setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('lock')
+    .setDescription('Lock or unlock the current channel for @everyone')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .addBooleanOption((o) => o.setName('locked').setDescription('true = lock, false = unlock').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('timeout')
+    .setDescription('Timeout a member for N minutes')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .addUserOption((o) => o.setName('member').setDescription('Target member').setRequired(true))
+    .addIntegerOption((o) => o.setName('minutes').setDescription('Duration in minutes (1-40320)').setMinValue(1).setMaxValue(40320).setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('Reason')),
+
+  new SlashCommandBuilder()
+    .setName('kick')
+    .setDescription('Kick a member from the server')
+    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
+    .addUserOption((o) => o.setName('member').setDescription('Target member').setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('Reason')),
+
+  new SlashCommandBuilder()
+    .setName('ban')
+    .setDescription('Ban a member from the server')
+    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
+    .addUserOption((o) => o.setName('member').setDescription('Target member').setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('Reason')),
+
+  new SlashCommandBuilder()
+    .setName('key-create')
+    .setDescription('Generate a new VeltClient access key with custom duration')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addStringOption((o) =>
+      o
+        .setName('unit')
+        .setDescription('Duration unit')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Minutes', value: 'minutes' },
+          { name: 'Hours', value: 'hours' },
+          { name: 'Days', value: 'days' },
+          { name: 'Years', value: 'years' },
+          { name: 'Lifetime (Forever)', value: 'lifetime' }
+        )
+    )
+    .addIntegerOption((o) => o.setName('amount').setDescription('Duration amount (ignored for Lifetime)').setMinValue(1))
+    .addStringOption((o) => o.setName('note').setDescription('Buyer Discord name or plan note')),
+
+  new SlashCommandBuilder()
+    .setName('key-list')
+    .setDescription('View all VeltClient keys, active users, and live online status')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('key-edit')
+    .setDescription('Modify an existing VeltClient key duration')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addStringOption((o) => o.setName('key').setDescription('Key code (VELT-XXXX-XXXX-XXXX)').setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('unit')
+        .setDescription('New duration unit')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Minutes', value: 'minutes' },
+          { name: 'Hours', value: 'hours' },
+          { name: 'Days', value: 'days' },
+          { name: 'Years', value: 'years' },
+          { name: 'Lifetime (Forever)', value: 'lifetime' }
+        )
+    )
+    .addIntegerOption((o) => o.setName('amount').setDescription('New amount (ignored for Lifetime)').setMinValue(1)),
+
+  new SlashCommandBuilder()
+    .setName('key-revoke')
+    .setDescription('Revoke or restore a user access key immediately')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addStringOption((o) => o.setName('key').setDescription('Key code (VELT-XXXX-XXXX-XXXX)').setRequired(true))
+    .addBooleanOption((o) => o.setName('revoked').setDescription('true = revoke access, false = restore').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('key-reset-device')
+    .setDescription('Reset device/HWID lock on a key')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addStringOption((o) => o.setName('key').setDescription('Key code (VELT-XXXX-XXXX-XXXX)').setRequired(true))
+].map((c) => c.toJSON()).concat(allInOneCommands);
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildModeration,
+    GatewayIntentBits.MessageContent
+  ]
+});
+
+registerAllInOne(client);
+
+function isAuthorized(interaction) {
+  if (OWNER_ID && interaction.user.id === OWNER_ID) return true;
+  return interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false;
+}
+
+client.once('ready', async () => {
+  console.log(`[DiscordManager] Logged in as ${client.user.tag}`);
+  const rest = new REST({ version: '10' }).setToken(TOKEN);
+  try {
+    if (GUILD_ID) {
+      await rest.put(Routes.applicationGuildCommands(client.user.id, GUILD_ID), { body: commands });
+      console.log(`[DiscordManager] Registered ${commands.length} slash commands to guild ${GUILD_ID}`);
+    } else {
+      await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+      console.log(`[DiscordManager] Registered ${commands.length} global slash commands`);
+    }
+  } catch (err) {
+    console.error('[DiscordManager] Command registration failed:', err.message);
+  }
+
+  // Live-update private Owner-only 👥│active-users channel on startup & every 30s
+  // (also keeps Render's free web service warm!)
+  syncActiveUsersChannel().catch((err) => console.error('[ActiveUsers] Initial sync error:', err.message));
+  setInterval(() => {
+    syncActiveUsersChannel().catch((err) => console.error('[ActiveUsers] Sync error:', err.message));
+  }, 60 * 1000);
+
+  // Auto-purge 🤖│support-questions every 30 minutes (preserving the 1st intro embed)
+  setInterval(async () => {
+    try {
+      if (!GUILD_ID) return;
+      const guild = await client.guilds.fetch(GUILD_ID);
+      const channels = await guild.channels.fetch();
+      const qaCh = channels.find((c) => c && c.type === ChannelType.GuildText && /support-questions/i.test(c.name));
+      if (!qaCh) return;
+      const msgs = await qaCh.messages.fetch({ limit: 100 });
+      if (msgs.size <= 1) return;
+      const sorted = [...msgs.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+      const toDelete = sorted.slice(1); // Keep the very first intro embed
+      if (toDelete.length > 0) {
+        await qaCh.bulkDelete(toDelete, true).catch(async () => {
+          for (const m of toDelete) {
+            await m.delete().catch(() => {});
+          }
+        });
+        console.log(`[SupportQA] Auto-purged ${toDelete.length} message(s)`);
+      }
+    } catch (err) {
+      console.error('[SupportQA] Auto-purge error:', err.message);
+    }
+  }, 30 * 60 * 1000);
+});
+
+client.on('interactionCreate', async (interaction) => {
+  if (!interaction.guild) return;
+
+  // Interactive Admin Console Modal Submissions
+  if (interaction.isModalSubmit()) {
+    try {
+      if (!isAuthorized(interaction)) {
+        await interaction.reply({ content: 'Owner/Admin permission required.', ephemeral: true });
+        return;
+      }
+      const { customId } = interaction;
+      if (customId === 'modal_adm_create') {
+        await interaction.deferReply({ ephemeral: true });
+        const note = interaction.fields.getTextInputValue('note').trim();
+        const amount = Number(interaction.fields.getTextInputValue('amount').trim()) || 1;
+        const rawUnit = interaction.fields.getTextInputValue('unit').trim().toLowerCase();
+        const unit = ['minutes', 'hours', 'days', 'years', 'lifetime'].includes(rawUnit) ? rawUnit : 'days';
+        const data = await licenseApi('POST', '/api/admin/keys', { note, amount, unit, lifetime: unit === 'lifetime' });
+        const rec = data.key;
+        const embed = new EmbedBuilder()
+          .setColor(0xe5a00d)
+          .setTitle('🔑 New VeltClient Access Key Generated')
+          .addFields(
+            { name: 'Duration', value: rec.durationLabel, inline: true },
+            { name: 'Buyer / Note', value: rec.note || '—', inline: true }
+          )
+          .setFooter({ text: 'Long-press & Copy Text above to copy ONLY the clean key (no backticks)' })
+          .setTimestamp();
+        await interaction.editReply({ content: rec.key, embeds: [embed] });
+        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**By:** ${interaction.user}`, 0x3ba55c);
+        syncActiveUsersChannel().catch(() => {});
+        return;
+      }
+      if (customId === 'modal_adm_edit') {
+        await interaction.deferReply({ ephemeral: true });
+        const key = interaction.fields.getTextInputValue('key').trim().toUpperCase();
+        const amount = Number(interaction.fields.getTextInputValue('amount').trim()) || 1;
+        const rawUnit = interaction.fields.getTextInputValue('unit').trim().toLowerCase();
+        const unit = ['minutes', 'hours', 'days', 'years', 'lifetime'].includes(rawUnit) ? rawUnit : 'days';
+        const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { amount, unit });
+        await interaction.editReply({ content: `Updated \`${data.key.key}\` → **${data.key.durationLabel}** (active immediately).` });
+        logAdminAudit('⏱️ Key Duration Edited', `**Key:** \`${data.key.key}\`\n**New Duration:** ${data.key.durationLabel}\n**By:** ${interaction.user}`, 0xe5a00d);
+        syncActiveUsersChannel().catch(() => {});
+        return;
+      }
+      if (customId === 'modal_adm_revoke') {
+        await interaction.deferReply({ ephemeral: true });
+        const key = interaction.fields.getTextInputValue('key').trim().toUpperCase();
+        const action = interaction.fields.getTextInputValue('action').trim().toLowerCase();
+        const revoked = action !== 'restore' && action !== 'unrevoke' && action !== 'enable';
+        const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { revoked });
+        await interaction.editReply({
+          content: revoked
+            ? `Revoked \`${data.key.key}\` — user will be disconnected & locked out on next heartbeat.`
+            : `Restored \`${data.key.key}\` — access re-enabled.`
+        });
+        logAdminAudit(
+          revoked ? '🚫 Key Revoked' : '✅ Key Restored',
+          `**Key:** \`${data.key.key}\`\n**User / Note:** ${data.key.note || '—'}\n**By:** ${interaction.user}`,
+          revoked ? 0xed4245 : 0x3ba55c
+        );
+        syncActiveUsersChannel().catch(() => {});
+        return;
+      }
+      if (customId === 'modal_adm_reset') {
+        await interaction.deferReply({ ephemeral: true });
+        const key = interaction.fields.getTextInputValue('key').trim().toUpperCase();
+        const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { resetDevice: true });
+        await interaction.editReply({ content: `Device lock cleared on \`${data.key.key}\`.` });
+        logAdminAudit('📱 Device Lock Reset', `**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`, 0x5865f2);
+        syncActiveUsersChannel().catch(() => {});
+        return;
+      }
+    } catch (err) {
+      const msg = `Admin action failed: ${err.message}`;
+      if (interaction.replied || interaction.deferred) {
+        await interaction.editReply({ content: msg }).catch(() => {});
+      } else {
+        await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  // Interactive Admin Console Dropdown Selections (1-tap Revoke/Restore & Device Reset by Name!)
+  if (interaction.isStringSelectMenu()) {
+    try {
+      if (!isAuthorized(interaction)) {
+        await interaction.reply({ content: 'Owner/Admin permission required.', ephemeral: true });
+        return;
+      }
+      const { customId } = interaction;
+      const selectedKey = interaction.values[0];
+      if (customId === 'sel_revoke_key') {
+        await interaction.deferUpdate();
+        const list = await licenseApi('GET', '/api/admin/keys');
+        const current = (list.keys || []).find((k) => k.key === selectedKey);
+        const nextRevoked = current ? !current.revoked : true;
+        const data = await licenseApi('PATCH', `/api/admin/keys/${selectedKey}`, { revoked: nextRevoked });
+        const label = data.key.note || data.key.mcUsername || data.key.key;
+        await interaction.editReply({
+          content: nextRevoked
+            ? `🚫 Revoked **${label}** (\`${data.key.key}\`) — they will be locked out immediately.`
+            : `✅ Restored **${label}** (\`${data.key.key}\`) — access re-enabled.`,
+          components: []
+        });
+        logAdminAudit(
+          nextRevoked ? '🚫 Key Revoked' : '✅ Key Restored',
+          `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`,
+          nextRevoked ? 0xed4245 : 0x3ba55c
+        );
+        syncActiveUsersChannel().catch(() => {});
+        return;
+      }
+      if (customId === 'sel_reset_device') {
+        await interaction.deferUpdate();
+        const data = await licenseApi('PATCH', `/api/admin/keys/${selectedKey}`, { resetDevice: true });
+        const label = data.key.note || data.key.mcUsername || data.key.key;
+        await interaction.editReply({
+          content: `📱 Device lock cleared for **${label}** (\`${data.key.key}\`).`,
+          components: []
+        });
+        logAdminAudit('📱 Device Lock Reset', `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`, 0x5865f2);
+        syncActiveUsersChannel().catch(() => {});
+        return;
+      }
+    } catch (err) {
+      const msg = `Admin action failed: ${err.message}`;
+      if (interaction.replied || interaction.deferred) {
+        await interaction.editReply({ content: msg, components: [] }).catch(() => {});
+      } else {
+        await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  // Interactive Ticket & Admin Panel Buttons
+  if (interaction.isButton()) {
+    try {
+      if (await handleAllInOneButton(interaction)) return;
+      const { customId, guild, user } = interaction;
+
+      // Admin Console Buttons
+      if (customId.startsWith('adm_')) {
+        if (!isAuthorized(interaction)) {
+          await interaction.reply({ content: 'Owner/Admin permission required.', ephemeral: true });
+          return;
+        }
+        if (customId === 'adm_list_keys') {
+          await interaction.deferReply({ ephemeral: true });
+          const data = await licenseApi('GET', '/api/admin/keys');
+          const s = data.stats;
+          const visibleKeys = (data.keys || []).filter((k) => !k.revoked);
+          const rows = visibleKeys.slice(0, 15).map((k) => {
+            const icon = k.online ? '🟢' : k.status === 'active' ? '🔵' : k.status === 'unused' ? '⚪' : '🟠';
+            const who = k.mcUsername ? `${k.mcUsername} (${k.serverHost || 'Idle'})` : k.note || 'Unused';
+            return `${icon} \`${k.key}\` · **${k.durationLabel}** · ${who}`;
+          });
+          const embed = new EmbedBuilder()
+            .setColor(0xe5a00d)
+            .setTitle('📊 VeltClient Live Users & Keys')
+            .setDescription(rows.length ? rows.join('\n') : 'No active or unused keys right now. Click **Generate Key** to create one.')
+            .addFields(
+              { name: 'Online', value: String(s.online), inline: true },
+              { name: 'Active', value: String(s.active), inline: true },
+              { name: 'Unused / Expired', value: `${s.unused} / ${s.expired}`, inline: true }
+            )
+            .setTimestamp();
+          await interaction.editReply({ embeds: [embed] });
+          return;
+        }
+        if (customId === 'adm_create_key') {
+          const modal = new ModalBuilder().setCustomId('modal_adm_create').setTitle('Generate VeltClient Access Key');
+          modal.addComponents(
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('note').setLabel('Buyer Discord Name / Note').setStyle(TextInputStyle.Short).setPlaceholder('e.g. crit.exe').setRequired(false)
+            ),
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('amount').setLabel('Duration Amount (e.g. 1, 7, 30)').setStyle(TextInputStyle.Short).setValue('1').setRequired(true)
+            ),
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('unit').setLabel('Unit (minutes/hours/days/years/lifetime)').setStyle(TextInputStyle.Short).setValue('days').setRequired(true)
+            )
+          );
+          await interaction.showModal(modal);
+          return;
+        }
+        if (customId === 'adm_edit_key') {
+          const modal = new ModalBuilder().setCustomId('modal_adm_edit').setTitle('Modify Key Duration');
+          modal.addComponents(
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('key').setLabel('Key Code').setStyle(TextInputStyle.Short).setPlaceholder('VELT-XXXX-XXXX-XXXX').setRequired(true)
+            ),
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('amount').setLabel('New Amount (e.g. 1, 7, 30)').setStyle(TextInputStyle.Short).setValue('30').setRequired(true)
+            ),
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('unit').setLabel('Unit (minutes/hours/days/years/lifetime)').setStyle(TextInputStyle.Short).setValue('days').setRequired(true)
+            )
+          );
+          await interaction.showModal(modal);
+          return;
+        }
+        if (customId === 'adm_revoke_key') {
+          await interaction.deferReply({ ephemeral: true });
+          const data = await licenseApi('GET', '/api/admin/keys');
+          const keys = (data.keys || []).slice(0, 25);
+          if (!keys.length) {
+            await interaction.editReply({ content: 'No keys exist yet. Click **Generate Key** first.' });
+            return;
+          }
+          const menu = new StringSelectMenuBuilder()
+            .setCustomId('sel_revoke_key')
+            .setPlaceholder('Tap a user name to Revoke or Restore their key...')
+            .addOptions(
+              keys.map((k) => {
+                const name = (k.note || k.mcUsername || k.key).slice(0, 80);
+                const actionTag = k.revoked ? 'Restore' : 'Revoke';
+                return {
+                  label: `${k.revoked ? '🔴' : k.online ? '🟢' : '🔵'} ${name} (${actionTag})`.slice(0, 100),
+                  description: `${k.durationLabel} · ${k.status} · ${k.key}`.slice(0, 100),
+                  value: k.key
+                };
+              })
+            );
+          await interaction.editReply({
+            content: 'Select a user below to **instantly Revoke or Restore** their key (no copy-pasting needed):',
+            components: [new ActionRowBuilder().addComponents(menu)]
+          });
+          return;
+        }
+        if (customId === 'adm_reset_device') {
+          await interaction.deferReply({ ephemeral: true });
+          const data = await licenseApi('GET', '/api/admin/keys');
+          const keys = (data.keys || []).slice(0, 25);
+          if (!keys.length) {
+            await interaction.editReply({ content: 'No keys exist yet.' });
+            return;
+          }
+          const menu = new StringSelectMenuBuilder()
+            .setCustomId('sel_reset_device')
+            .setPlaceholder('Tap a user name to reset their device lock...')
+            .addOptions(
+              keys.map((k) => {
+                const name = (k.note || k.mcUsername || k.key).slice(0, 80);
+                return {
+                  label: `📱 ${name}`.slice(0, 100),
+                  description: `${k.durationLabel} · ${k.status} · ${k.key}`.slice(0, 100),
+                  value: k.key
+                };
+              })
+            );
+          await interaction.editReply({
+            content: 'Select a user below to **reset their device lock**:',
+            components: [new ActionRowBuilder().addComponents(menu)]
+          });
+          return;
+        }
+      }
+      const ticketTypes = {
+        ticket_setup: { slug: 'setup-and-connection', title: 'Setup & Connection', prompt: 'Share your Minecraft server address, edition (Java/Bedrock), and any **VeltClient Logs** output.' },
+        ticket_bug: { slug: 'bug-report', title: 'Bug Report', prompt: 'Describe the issue, your device (Android/PC), app version, and paste your **VeltClient Logs**.' },
+        ticket_general: { slug: 'general-support', title: 'General / Billing Support', prompt: 'Let us know how we can help—an Owner/Staff member will reply shortly.' }
+      };
+
+      if (ticketTypes[customId]) {
+        await interaction.deferReply({ ephemeral: true });
+        const info = ticketTypes[customId];
+        const ticketNum = nextTicketNumber();
+        // Discord strips ASCII '#' from text channel names, so use fullwidth '＃' (U+FF03)
+        const chName = `${info.slug}-＃${ticketNum}`;
+
+        const channels = await guild.channels.fetch();
+        const supportCat = channels.find((c) => c && c.type === ChannelType.GuildCategory && /support/i.test(c.name));
+        const roles = await guild.roles.fetch();
+        const ownerRole = roles.find((r) => /^owner$/i.test(r.name));
+
+        const overwrites = [
+          { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+          {
+            id: user.id,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.AttachFiles,
+              PermissionFlagsBits.ReadMessageHistory
+            ]
+          },
+          {
+            id: client.user.id,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.ManageChannels,
+              PermissionFlagsBits.ManageMessages
+            ]
+          }
+        ];
+        if (ownerRole) {
+          overwrites.push({
+            id: ownerRole.id,
+            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory]
+          });
+        }
+
+        const ticketCh = await guild.channels.create({
+          name: chName,
+          type: ChannelType.GuildText,
+          parent: supportCat?.id,
+          topic: `${info.title} #${ticketNum} — opened by ${user.tag} | uid:${user.id}`,
+          permissionOverwrites: overwrites
+        });
+
+        const embed = new EmbedBuilder()
+          .setColor(0xe5a00d)
+          .setTitle(`${info.title} #${ticketNum}`)
+          .setDescription(`Hi ${user}, thanks for reaching out to **VeltClient Support**.\n\n${info.prompt}`)
+          .setFooter({ text: `VeltClient Support · Ticket #${ticketNum}` })
+          .setTimestamp();
+
+        const closeRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('ticket_close_save')
+            .setLabel('Close & Save Transcript')
+            .setStyle(ButtonStyle.Primary),
+          new ButtonBuilder()
+            .setCustomId('ticket_close_nosave')
+            .setLabel('Close Without Saving')
+            .setStyle(ButtonStyle.Danger)
+        );
+
+        await ticketCh.send({ content: `${user}${ownerRole ? ` ${ownerRole}` : ''}`, embeds: [embed], components: [closeRow] });
+
+        // Log ticket creation in #ticket-logs
+        const logsCh = channels.find((c) => c && c.type === ChannelType.GuildText && /ticket-logs/i.test(c.name));
+        if (logsCh) {
+          const openEmbed = new EmbedBuilder()
+            .setColor(0xe5a00d)
+            .setTitle(`Ticket Opened · ${info.title} #${ticketNum}`)
+            .addFields(
+              { name: 'Channel', value: `#${chName}`, inline: true },
+              { name: 'Opened By', value: `${user.tag} (<@${user.id}>)`, inline: true }
+            )
+            .setTimestamp();
+          await logsCh.send({ embeds: [openEmbed] }).catch(() => {});
+        }
+
+        await interaction.editReply({ content: `Your ticket is ready: ${ticketCh}` });
+        return;
+      }
+
+      if (customId === 'ticket_close' || customId === 'ticket_close_save' || customId === 'ticket_close_nosave') {
+        const saveTranscript = customId === 'ticket_close_save';
+        await interaction.deferReply();
+        await interaction.editReply({
+          content: saveTranscript
+            ? 'Saving transcript to **#ticket-logs** (and DMing you a copy) — closing in 3 seconds...'
+            : 'Closing ticket without saving transcript in 3 seconds...'
+        });
+
+        const ch = interaction.channel;
+        const channels = await guild.channels.fetch();
+        const logsCh = channels.find((c) => c && c.type === ChannelType.GuildText && /ticket-logs/i.test(c.name));
+
+        if (ch) {
+          if (saveTranscript) {
+            const fetched = await ch.messages.fetch({ limit: 100 });
+            const ordered = [...fetched.values()].reverse();
+            const lines = ordered.map((m) => {
+              const ts = new Date(m.createdTimestamp).toISOString();
+              const body = m.content || (m.embeds.length ? `[Embed: ${m.embeds[0].title || 'embed'}]` : '[Attachment]');
+              return `[${ts}] ${m.author.tag}: ${body}`;
+            });
+            const transcriptText =
+              `VeltClient Ticket Transcript\nChannel: #${ch.name}\nTopic: ${ch.topic || 'N/A'}\nClosed By: ${user.tag}\nMessages: ${ordered.length}\n` +
+              `----------------------------------------\n` +
+              lines.join('\n') +
+              '\n';
+
+            const transcriptBuf = Buffer.from(transcriptText, 'utf8');
+
+            if (logsCh) {
+              const logFile = new AttachmentBuilder(transcriptBuf, { name: `${ch.name}-transcript.txt` });
+              const closeEmbed = new EmbedBuilder()
+                .setColor(0x34c759)
+                .setTitle(`Ticket Closed (Transcript Saved)`)
+                .addFields(
+                  { name: 'Channel', value: `#${ch.name}`, inline: true },
+                  { name: 'Closed By', value: `${user.tag} (<@${user.id}>)`, inline: true },
+                  { name: 'Messages', value: String(ordered.length), inline: true }
+                )
+                .setTimestamp();
+              await logsCh.send({ embeds: [closeEmbed], files: [logFile] }).catch(() => {});
+            }
+
+            // DM the ticket transcript to the member who opened the ticket
+            const uidMatch = ch.topic?.match(/uid:(\d+)/);
+            const openerId = uidMatch ? uidMatch[1] : null;
+            if (openerId) {
+              try {
+                const opener = await client.users.fetch(openerId);
+                const dmFile = new AttachmentBuilder(transcriptBuf, { name: `${ch.name}-transcript.txt` });
+                const dmEmbed = new EmbedBuilder()
+                  .setColor(0xe5a00d)
+                  .setTitle(`Your VeltClient Ticket Transcript`)
+                  .setDescription(
+                    `Your ticket **#${ch.name}** in **${guild.name}** has been closed by ${user.tag}.\nAttached is a copy of your conversation transcript.`
+                  )
+                  .setTimestamp();
+                await opener.send({ embeds: [dmEmbed], files: [dmFile] });
+              } catch {
+                // User has DMs disabled — already safely archived in #ticket-logs
+              }
+            }
+          } else if (logsCh) {
+            const closeEmbed = new EmbedBuilder()
+              .setColor(0xe5484d)
+              .setTitle(`Ticket Closed (No Transcript)`)
+              .addFields(
+                { name: 'Channel', value: `#${ch.name}`, inline: true },
+                { name: 'Closed By', value: `${user.tag} (<@${user.id}>)`, inline: true }
+              )
+              .setTimestamp();
+            await logsCh.send({ embeds: [closeEmbed] }).catch(() => {});
+          }
+        }
+
+        setTimeout(() => {
+          ch?.delete('Ticket closed').catch(() => {});
+        }, 3000);
+        return;
+      }
+    } catch (err) {
+      const msg = `Ticket action failed: ${err.message}`;
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: msg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  if (!interaction.isChatInputCommand()) return;
+
+  try {
+    const { commandName, guild } = interaction;
+
+    if (await handleAllInOneCommand(interaction, client)) return;
+
+    if (commandName === 'serverinfo') {
+      const embed = new EmbedBuilder()
+        .setTitle(guild.name)
+        .setColor(0xe5a00d)
+        .addFields(
+          { name: 'Members', value: String(guild.memberCount), inline: true },
+          { name: 'Channels', value: String(guild.channels.cache.size), inline: true },
+          { name: 'Roles', value: String(guild.roles.cache.size), inline: true }
+        )
+        .setTimestamp();
+      await interaction.reply({ embeds: [embed] });
+      return;
+    }
+
+    if (!isAuthorized(interaction)) {
+      await interaction.reply({ content: 'Admin or Owner permission required.', ephemeral: true });
+      return;
+    }
+
+    if (commandName === 'announce') {
+      const title = interaction.options.getString('title', true);
+      const message = interaction.options.getString('message', true);
+      const target = interaction.options.getChannel('channel') || interaction.channel;
+      const embed = new EmbedBuilder().setTitle(title).setDescription(message).setColor(0x10b981).setTimestamp();
+      await target.send({ embeds: [embed] });
+      await interaction.reply({ content: `Announcement posted in ${target}.`, ephemeral: true });
+    } else if (commandName === 'create-channel') {
+      const name = interaction.options.getString('name', true);
+      const typeStr = interaction.options.getString('type') || 'text';
+      const type =
+        typeStr === 'voice' ? ChannelType.GuildVoice
+          : typeStr === 'category' ? ChannelType.GuildCategory
+          : ChannelType.GuildText;
+      const ch = await guild.channels.create({ name, type });
+      await interaction.reply({ content: `Created channel **${ch.name}** (${typeStr}).`, ephemeral: true });
+    } else if (commandName === 'delete-channel') {
+      const ch = interaction.options.getChannel('channel', true);
+      const label = ch.name;
+      await ch.delete(`Deleted by ${interaction.user.tag}`);
+      await interaction.reply({ content: `Deleted channel **#${label}**.`, ephemeral: true });
+    } else if (commandName === 'create-role') {
+      const name = interaction.options.getString('name', true);
+      const color = interaction.options.getString('color') || '#10b981';
+      const role = await guild.roles.create({ name, color });
+      await interaction.reply({ content: `Created role **${role.name}**.`, ephemeral: true });
+    } else if (commandName === 'assign-role') {
+      const user = interaction.options.getUser('member', true);
+      const role = interaction.options.getRole('role', true);
+      const member = await guild.members.fetch(user.id);
+      if (member.roles.cache.has(role.id)) {
+        await member.roles.remove(role);
+        await interaction.reply({ content: `Removed **${role.name}** from ${user.tag}.`, ephemeral: true });
+      } else {
+        await member.roles.add(role);
+        await interaction.reply({ content: `Assigned **${role.name}** to ${user.tag}.`, ephemeral: true });
+      }
+    } else if (commandName === 'purge') {
+      const count = interaction.options.getInteger('count', true);
+      const deleted = await interaction.channel.bulkDelete(count, true);
+      await interaction.reply({ content: `Deleted **${deleted.size}** messages.`, ephemeral: true });
+    } else if (commandName === 'lock') {
+      const locked = interaction.options.getBoolean('locked', true);
+      await interaction.channel.permissionOverwrites.edit(guild.roles.everyone, {
+        SendMessages: locked ? false : null
+      });
+      await interaction.reply({ content: locked ? 'Channel locked.' : 'Channel unlocked.' });
+    } else if (commandName === 'timeout') {
+      const user = interaction.options.getUser('member', true);
+      const minutes = interaction.options.getInteger('minutes', true);
+      const reason = interaction.options.getString('reason') || 'Timed out by admin';
+      const member = await guild.members.fetch(user.id);
+      await member.timeout(minutes * 60 * 1000, reason);
+      await interaction.reply({ content: `Timed out **${user.tag}** for ${minutes}m (${reason}).`, ephemeral: true });
+    } else if (commandName === 'kick') {
+      const user = interaction.options.getUser('member', true);
+      const reason = interaction.options.getString('reason') || 'Kicked by admin';
+      const member = await guild.members.fetch(user.id);
+      await member.kick(reason);
+      await interaction.reply({ content: `Kicked **${user.tag}** (${reason}).`, ephemeral: true });
+    } else if (commandName === 'ban') {
+      const user = interaction.options.getUser('member', true);
+      const reason = interaction.options.getString('reason') || 'Banned by admin';
+      await guild.members.ban(user.id, { reason });
+      await interaction.reply({ content: `Banned **${user.tag}** (${reason}).`, ephemeral: true });
+    } else if (commandName === 'key-create') {
+      await interaction.deferReply({ ephemeral: true });
+      const unit = interaction.options.getString('unit', true);
+      const amount = interaction.options.getInteger('amount') || 1;
+      const note = interaction.options.getString('note') || '';
+      const data = await licenseApi('POST', '/api/admin/keys', {
+        unit,
+        amount,
+        note,
+        lifetime: unit === 'lifetime'
+      });
+      const rec = data.key;
+      const embed = new EmbedBuilder()
+        .setColor(0xe5a00d)
+        .setTitle('🔑 New VeltClient Access Key Generated')
+        .setDescription(`\`\`\`\n${rec.key}\n\`\`\``)
+        .addFields(
+          { name: 'Duration', value: rec.durationLabel, inline: true },
+          { name: 'Buyer / Note', value: rec.note || '—', inline: true }
+        )
+        .setFooter({ text: 'DM this key to your buyer · Locks to 1 device on first use' })
+        .setTimestamp();
+      await interaction.editReply({ embeds: [embed] });
+    } else if (commandName === 'key-list') {
+      await interaction.deferReply({ ephemeral: true });
+      const data = await licenseApi('GET', '/api/admin/keys');
+      const s = data.stats;
+      const rows = (data.keys || []).slice(0, 15).map((k) => {
+        const icon = k.online ? '🟢' : k.status === 'active' ? '🔵' : k.status === 'unused' ? '⚪' : k.status === 'expired' ? '🟠' : '🔴';
+        const who = k.mcUsername ? `${k.mcUsername} (${k.serverHost || 'Idle'})` : k.note || 'Unused';
+        return `${icon} \`${k.key}\` · **${k.durationLabel}** · ${who}`;
+      });
+      const embed = new EmbedBuilder()
+        .setColor(0xe5a00d)
+        .setTitle('📊 VeltClient Live Users & Keys')
+        .setDescription(rows.length ? rows.join('\n') : 'No keys created yet. Run `/key-create` to generate one.')
+        .addFields(
+          { name: 'Online', value: String(s.online), inline: true },
+          { name: 'Active', value: String(s.active), inline: true },
+          { name: 'Unused / Exp / Rev', value: `${s.unused} / ${s.expired} / ${s.revoked}`, inline: true }
+        )
+        .setTimestamp();
+      await interaction.editReply({ embeds: [embed] });
+    } else if (commandName === 'key-edit') {
+      await interaction.deferReply({ ephemeral: true });
+      const key = interaction.options.getString('key', true).trim().toUpperCase();
+      const unit = interaction.options.getString('unit', true);
+      const amount = interaction.options.getInteger('amount') || 1;
+      const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { unit, amount });
+      await interaction.editReply({
+        content: `Updated \`${data.key.key}\` → **${data.key.durationLabel}** (active immediately).`
+      });
+    } else if (commandName === 'key-revoke') {
+      await interaction.deferReply({ ephemeral: true });
+      const key = interaction.options.getString('key', true).trim().toUpperCase();
+      const revoked = interaction.options.getBoolean('revoked', true);
+      const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { revoked });
+      await interaction.editReply({
+        content: revoked
+          ? `Revoked \`${data.key.key}\` — user will be disconnected & locked out on next heartbeat.`
+          : `Restored \`${data.key.key}\` — access re-enabled.`
+      });
+    } else if (commandName === 'key-reset-device') {
+      await interaction.deferReply({ ephemeral: true });
+      const key = interaction.options.getString('key', true).trim().toUpperCase();
+      const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { resetDevice: true });
+      await interaction.editReply({
+        content: `Device lock cleared on \`${data.key.key}\` — buyer can now activate on a new device.`
+      });
+    }
+  } catch (err) {
+    const msg = `Action failed: ${err.message}`;
+    if (interaction.replied || interaction.deferred) {
+      await interaction.followUp({ content: msg, ephemeral: true }).catch(() => {});
+    } else {
+      await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+    }
+  }
+});
+
+client.on('guildMemberAdd', async (member) => {
+  try {
+    const channels = await member.guild.channels.fetch();
+    const target =
+      channels.find((c) => c && c.type === ChannelType.GuildText && /welcome/i.test(c.name)) ||
+      channels.find((c) => c && c.type === ChannelType.GuildText && /general/i.test(c.name));
+    if (!target) return;
+
+    const rulesCh = channels.find((c) => c && c.type === ChannelType.GuildText && /rules/i.test(c.name));
+    const dlCh = channels.find((c) => c && c.type === ChannelType.GuildText && /downloads/i.test(c.name));
+
+    const embed = new EmbedBuilder()
+      .setColor(0xe5a00d)
+      .setTitle(`Welcome to ${member.guild.name}`)
+      .setDescription(
+        `Hey ${member}, welcome to **VeltClient**!\n\n` +
+          (rulesCh ? `• Read the rules in ${rulesCh}\n` : '') +
+          (dlCh ? `• Grab the latest Android & PC builds in ${dlCh}\n` : '') +
+          `• You are member **#${member.guild.memberCount}**`
+      )
+      .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+      .setFooter({ text: 'VeltClient · Official Community' })
+      .setTimestamp();
+
+    await target.send({ content: `Welcome ${member}!`, embeds: [embed] });
+  } catch (err) {
+    console.error('[DiscordManager] Welcome error:', err.message);
+  }
+});
+
+const VELTAFK_SYSTEM_PROMPT = `You are the official VeltClient Support Assistant inside the VeltClient Discord server.
+Answer accurately, concisely, and naturally ONLY for questions about VeltClient or this Discord server.
+Knowledge Base:
+- Product: VeltClient — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows/macOS/Linux).
+- Pricing (USD) & Discounts (longer plans are cheaper per day):
+  • Weekly (7 Days): $1.49 (~$0.21/day)
+  • Monthly (30 Days): $3.99 (~$0.13/day — Save 37%)
+  • 3-Month Pass (90 Days): $9.99 (~$0.11/day — Save 48%)
+  • Yearly Pass (365 Days): $29.99 (~$0.08/day — Save 61%)
+  • Lifetime Access: $49.99 (one-time payment, all future updates)
+- How to buy: Check #pricing, open a General / Billing ticket in #tickets, pay, and receive your VELT-XXXX-XXXX-XXXX access key.
+- Keys & Device Lock: Each key locks to 1 device on first activation and verifies live. Open a ticket in #tickets for device resets or renewals.
+- Android Setup: Download VeltClient APK from #downloads, set Battery Usage to Unrestricted for 24/7 background AFK, enter your access key, tap Sign In on the Microsoft Account card, approve in Chrome, then add your Java server (port is optional for Java; SRV records resolve automatically).
+- PC Setup: Extract VeltClient-PC.zip, install Node.js LTS, run Start-VeltClient.bat (Windows) or ./start-veltafk.sh (macOS/Linux). Both Java and Bedrock work live on PC.
+- Accounts & Safety: Official Microsoft accounts ONLY (no cracked/offline). Tokens stay on the user's own device.
+- Tickets: Open a ticket in #tickets (Setup & Connection, Bug Report, or General / Billing).
+- Vouches & Rules: Verified reviews in #vouches, rules in #rules, full guide in #tutorial, Owner is PRAT.
+- Strict rule: If the user asks anything completely unrelated to VeltClient or this Discord server (e.g. sports, politics, random trivia), reply with ONLY this exact sentence:
+Kindly ask questions regarding this server.`;
+
+const VELTAFK_OPEN_SYSTEM_PROMPT = `You are the official VeltClient AI Assistant inside the VeltClient Discord server.
+Answer ANY question freely, accurately, and concisely—whether it is about VeltClient, this Discord server, Minecraft, coding, sports, or general knowledge.
+VeltClient Knowledge Base:
+- Product: VeltClient — ultra-lightweight Minecraft AFK & Chat client (Android APK v1.2.2 with Java + Native Bedrock + Live Player List + Block Minimap + Named Inventory + PC edition).
+- Pricing (USD): Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
+- Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules, Owner is PRAT.`;
+
+async function answerSupportQuestion(question, _isOwner = false) {
+  const systemPrompt = VELTAFK_OPEN_SYSTEM_PROMPT;
+  // 1. Groq (https://console.groq.com) — GROQ_API_KEY
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    const models = [process.env.GROQ_MODEL, 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'].filter(Boolean);
+    for (const model of models) {
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.4,
+            max_tokens: 450,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: question }
+            ]
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const text = data?.choices?.[0]?.message?.content?.trim();
+          if (text) return text.slice(0, 1900);
+        } else {
+          console.error('[SupportQA] Groq', model, 'status:', res.status);
+        }
+      } catch (e) {
+        console.error('[SupportQA] Groq error:', e.message);
+      }
+    }
+  }
+
+  // 2. xAI Grok (https://console.x.ai) — XAI_API_KEY or GROK_API_KEY
+  const xaiKey = (process.env.XAI_API_KEY || process.env.GROK_API_KEY)?.trim();
+  if (xaiKey) {
+    try {
+      const res = await fetch('https://api.x.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${xaiKey}`
+        },
+        body: JSON.stringify({
+          model: process.env.XAI_MODEL || 'grok-2-latest',
+          temperature: 0.3,
+          max_tokens: 450,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: question }
+          ]
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.choices?.[0]?.message?.content?.trim();
+        if (text) return text.slice(0, 1900);
+      }
+    } catch (e) {
+      console.error('[SupportQA] xAI Grok error:', e.message);
+    }
+  }
+
+  // 3. Google Gemini (https://aistudio.google.com/apikey) — GEMINI_API_KEY
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: question }] }]
+          })
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (text) return text.slice(0, 1900);
+      }
+    } catch (e) {
+      console.error('[SupportQA] Gemini error:', e.message);
+    }
+  }
+
+  const q = question.toLowerCase();
+  if (/^(hi+|hey+|hello+|yo+|sup+|hola|namaste)\b/.test(q) && q.length < 30) {
+    return (
+      'Hey! 👋 Welcome to **VeltClient Support**.\n\n' +
+      'Ask me anything about **pricing**, **buying & activating keys**, **how to open tickets**, **Android 24/7 setup**, **PC / Bedrock**, **Microsoft login**, or **connection logs**!'
+    );
+  }
+  if (/ticket|open.*ticket|make.*ticket|contact.*staff|talk.*owner/.test(q)) {
+    return (
+      '**How to Open a Support Ticket:**\n' +
+      '1. Go to the **🎫│tickets** channel under **🎫 SUPPORT**.\n' +
+      '2. Click one of the 3 buttons:\n' +
+      '   • **Setup & Connection** — Android/PC install, Microsoft sign-in, or server SRV help\n' +
+      '   • **Bug Report** — Crashes, kicks, or connection logs\n' +
+      '   • **General / Billing** — Buying a key, renewals, or device resets\n' +
+      '3. A private ticket channel opens instantly for you and Staff!'
+    );
+  }
+  if (/price|cost|plan|how much|subscription|buy|purchase|pay/.test(q)) {
+    return (
+      '**VeltClient Plans (USD):**\n' +
+      '• **Weekly (7 Days):** $1.49\n' +
+      '• **Monthly (30 Days):** $3.99 *(Save 37%)*\n' +
+      '• **3-Month (90 Days):** $9.99 *(Save 48%)*\n' +
+      '• **Yearly (365 Days):** $29.99 *(Save 61%)*\n' +
+      '• **Lifetime:** $49.99 *(One-time payment)*\n\n' +
+      'To purchase and get your `VELT-XXXX-XXXX-XXXX` key, open a **General / Billing** ticket in **#tickets**!'
+    );
+  }
+  if (/key|activate|license|expired|revoked|hwid|device|switch phone|reset/.test(q)) {
+    return (
+      '**Access Keys & Device Lock:**\n' +
+      '• Enter your `VELT-XXXX-XXXX-XXXX` key on the VeltClient launch screen to unlock the app.\n' +
+      '• Each key locks to **1 device** on first activation and checks status automatically.\n' +
+      '• Switched phones or need a duration upgrade/renewal? Open a **General / Billing** ticket in **#tickets** and Staff will reset your device lock or update your key.'
+    );
+  }
+  if (/android|apk|phone|battery|background|install|24\/7/.test(q)) {
+    return (
+      '**Android Setup (24/7 AFK):**\n' +
+      '1. Install the latest **VeltClient Android APK** and enter your access key.\n' +
+      '2. Set **Android Settings → Apps → VeltClient → Battery → Unrestricted** so Android keeps the Foreground Service alive with the screen off.\n' +
+      '3. Tap **Sign In** on the Microsoft Account card, approve the code in Chrome, then add your Java server (port is optional for Java).'
+    );
+  }
+  if (/pc|windows|mac|linux|computer|desktop|bedrock/.test(q)) {
+    return (
+      '**PC Client & Bedrock Support:**\n' +
+      '• **PC Client:** Extract `VeltClient-PC.zip`, install Node.js LTS, and run `Start-VeltClient.bat` (Windows) or `./start-veltafk.sh` (macOS/Linux). Opens at `http://localhost:3000` with **both Java and Bedrock** live!\n' +
+      '• **Android APK:** Native **Java Edition** connects live today (with automatic DNS SRV resolution); native Android Bedrock RakNet support is planned for a future update.'
+    );
+  }
+  if (/microsoft|login|sign in|code|safe|cracked|offline|ban/.test(q)) {
+    return (
+      '**Microsoft Login & Safety:**\n' +
+      '• VeltClient supports **official Microsoft accounts only** (no cracked/offline mode).\n' +
+      '• Login uses Microsoft\'s official OAuth2 device-code flow, and your token is cached **only on your own device**.\n' +
+      '• Tap **Sign In** on the Microsoft Account card, copy the code, approve in Chrome, and switch back.'
+    );
+  }
+  if (/kick|timeout|connect|error|bug|crash|log|srv|port/.test(q)) {
+    return (
+      '**Troubleshooting Connection Issues:**\n' +
+      '1. Make sure you are on the latest **VeltClient** build.\n' +
+      '2. For Java servers, you can leave the Port blank (SRV domains resolve automatically).\n' +
+      '3. Tap the **`Logs`** button in the top-right corner of VeltClient, tap **Copy**, and open a **Bug Report** ticket in **#tickets** with your logs so Staff can fix it fast.'
+    );
+  }
+  if (/download|apk|zip|link|file|version|update/.test(q)) {
+    return (
+      '**Where to Download VeltClient:**\n' +
+      '• Check the **⬇️│downloads** channel for the latest **VeltClient** build.\n' +
+      '• After installing, enter your `VELT-XXXX-XXXX-XXXX` access key on the launch screen to unlock the app.\n' +
+      '• Need a key? Check **💎│pricing** and open a **General / Billing** ticket in **🎫│tickets**.'
+    );
+  }
+  if (/rule|vouch|legit|scam|trust|review|channel|owner|staff|veltafk|velt|about|what is this|server/.test(q)) {
+    return (
+      '**About the VeltClient Server:**\n' +
+      '• **VeltClient** is an ultra-lightweight 24/7 Minecraft AFK & Chat client for Android & PC.\n' +
+      '• Check **⭐│vouches** for verified customer reviews, **📜│rules** for server rules, **📘│tutorial** for setup steps, and **🎫│tickets** to reach the Owner (**PRAT**).'
+    );
+  }
+  return 'Kindly ask questions regarding this server.';
+}
+
+client.on('messageCreate', async (message) => {
+  if (message.author.bot || !message.guild) return;
+  const chName = message.channel?.name || '';
+  const content = message.content?.trim();
+  if (!content) return;
+
+  // Enforce suggested +vouch format in ⭐│vouches (auto-purge invalid vouch + warning after 15m)
+  if (/vouch/i.test(chName)) {
+    const validVouch = /^\+vouch\s+.+/i.test(content);
+    if (!validVouch) {
+      try {
+        const warn = await message.reply({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(0xe5a00d)
+              .setTitle('⭐ Please Follow the Vouch Format')
+              .setDescription(
+                'Kindly post your vouch using the suggested format:\n' +
+                  '`+vouch @PRAT — Bought VeltClient (Android/PC), smooth setup & works 24/7!`\n\n' +
+                  '*This off-format message will be auto-removed in 15 minutes.*'
+              )
+          ]
+        });
+        setTimeout(() => {
+          warn.delete().catch(() => {});
+          message.delete().catch(() => {});
+        }, 15 * 60 * 1000);
+      } catch (err) {
+        console.error('[VouchFormat] Error:', err.message);
+      }
+    }
+    return;
+  }
+
+  if (!/support-questions/i.test(chName)) return;
+  try {
+    await message.channel.sendTyping();
+    const isOwner = Boolean(OWNER_ID && message.author.id === OWNER_ID);
+    const reply = await answerSupportQuestion(content, isOwner);
+    const embed = new EmbedBuilder()
+      .setColor(0xe5a00d)
+      .setDescription(reply)
+      .setFooter({ text: 'VeltClient Support Assistant' });
+    await message.reply({ embeds: [embed] });
+  } catch (err) {
+    console.error('[SupportQA] Error:', err.message);
+  }
+});
+
+// Optional lightweight HTTP health server so Render Web Service keeps the bot alive 24/7
+if (process.env.PORT) {
+  const port = Number(process.env.PORT);
+  http
+    .createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, bot: client.user?.tag || 'starting' }));
+    })
+    .listen(port, '0.0.0.0', () => {
+      console.log(`[DiscordManager] Health server listening on :${port}`);
+    });
+}
+
+client.login(TOKEN);

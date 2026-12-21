@@ -1,0 +1,14 @@
+{
+  "name": "discord-server-manager",
+  "version": "1.0.0",
+  "description": "Full-featured Discord server management & moderation bot (discord.js v14)",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.18.0",
+    "dotenv": "^16.4.7"
+  }
+}

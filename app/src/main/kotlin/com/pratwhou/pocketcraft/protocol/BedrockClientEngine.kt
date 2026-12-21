@@ -32,7 +32,7 @@ import org.cloudburstmc.math.vector.Vector3f
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption
 import org.cloudburstmc.protocol.bedrock.BedrockClientSession
-import org.cloudburstmc.protocol.bedrock.codec.v898.Bedrock_v898
+import org.cloudburstmc.protocol.bedrock.codec.v1001.Bedrock_v1001
 import org.cloudburstmc.protocol.bedrock.data.auth.AuthType
 import org.cloudburstmc.protocol.bedrock.data.auth.CertificateChainPayload
 import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData
@@ -75,7 +75,7 @@ class BedrockClientEngine(
     private val context: Context,
     private val callbacks: EngineCallbacks
 ) {
-    private val codec = Bedrock_v898.CODEC
+    private val codec = Bedrock_v1001.CODEC
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         val msg = throwable.message ?: throwable.javaClass.simpleName
         callbacks.onMsaCode(null)
