@@ -274,7 +274,7 @@ private fun TopBar(
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
-                            text = state.activeServer?.name ?: "VeltClient",
+                            text = state.activeServer?.name ?: "VeltLauncher",
                             color = InkPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -591,7 +591,7 @@ private fun ConnectTab(state: PocketCraftUiState) {
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("VeltClient Error", errMsg))
+                                    cm.setPrimaryClip(ClipData.newPlainText("VeltLauncher Error", errMsg))
                                     Toast.makeText(context, "Error copied", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
@@ -1730,16 +1730,50 @@ private fun LicenseActivationScreen(state: PocketCraftUiState) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(CanvasBg)
-                            .border(1.dp, HairlineStrong, RoundedCornerShape(8.dp)),
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFF121316))
+                            .border(1.dp, WarmAmber.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("V", color = InkPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val sx = size.width / 108f
+                            val sy = size.height / 108f
+                            val vl = Path().apply {
+                                moveTo(26f * sx, 32f * sy)
+                                lineTo(37.5f * sx, 32f * sy)
+                                lineTo(53.5f * sx, 70f * sy)
+                                lineTo(69.5f * sx, 32f * sy)
+                                lineTo(81f * sx, 32f * sy)
+                                lineTo(63.5f * sx, 73.5f * sy)
+                                lineTo(81f * sx, 73.5f * sy)
+                                lineTo(77.5f * sx, 82f * sy)
+                                lineTo(48f * sx, 82f * sy)
+                                close()
+                            }
+                            drawPath(vl, Color(0xFFF2F1EE))
+                            val chev = Path().apply {
+                                moveTo(53.5f * sx, 18.5f * sy)
+                                lineTo(65f * sx, 33.5f * sy)
+                                lineTo(58.6f * sx, 33.5f * sy)
+                                lineTo(53.5f * sx, 26.8f * sy)
+                                lineTo(48.4f * sx, 33.5f * sy)
+                                lineTo(42f * sx, 33.5f * sy)
+                                close()
+                            }
+                            drawPath(chev, WarmAmber)
+                            val dia = Path().apply {
+                                moveTo(53.5f * sx, 37.5f * sy)
+                                lineTo(57.6f * sx, 43f * sy)
+                                lineTo(53.5f * sx, 48.5f * sy)
+                                lineTo(49.4f * sx, 43f * sy)
+                                close()
+                            }
+                            drawPath(dia, WarmAmber)
+                        }
                     }
                     Column {
-                        Text("VeltClient", color = InkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("VeltLauncher", color = InkPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text("Enter your access key to continue", color = InkSecondary, fontSize = 12.sp)
                     }
                 }
@@ -2007,7 +2041,7 @@ private fun LogsDialog(
                         "[${timeFmt.format(Date(it.timestampMs))}] ${it.level} ${it.message}"
                     }
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("VeltClient Logs", dump))
+                    cm.setPrimaryClip(ClipData.newPlainText("VeltLauncher Logs", dump))
                     Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),

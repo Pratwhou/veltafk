@@ -4,12 +4,16 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean architectural V monogram -->
+    <!-- Unified architectural VL monogram (VeltLauncher) -->
     <path
         android:fillColor="#F2F1EE"
-        android:pathData="M31,32 L41,32 L54,67 L67,32 L77,32 L59,78 L49,78 Z" />
-    <!-- Subtle warm amber signal dot -->
+        android:pathData="M26,32 L37.5,32 L53.5,70 L69.5,32 L81,32 L63.5,73.5 L81,73.5 L77.5,82 L48,82 Z" />
+    <!-- Warm amber-gold upward launch chevron -->
     <path
         android:fillColor="#E5A00D"
-        android:pathData="M54,24 A4,4 0 1,1 53.99,24 Z" />
+        android:pathData="M53.5,18.5 L65,33.5 L58.6,33.5 L53.5,26.8 L48.4,33.5 L42,33.5 Z" />
+    <!-- Warm amber-gold precision core diamond -->
+    <path
+        android:fillColor="#E5A00D"
+        android:pathData="M53.5,37.5 L57.6,43 L53.5,48.5 L49.4,43 Z" />
 </vector>

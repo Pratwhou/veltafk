@@ -120,7 +120,7 @@ async function syncActiveUsersChannel() {
     guild,
     /active-users/i,
     '👥│active-users',
-    'Private Owner-only live page listing the name of every VeltClient user & active key holder'
+    'Private Owner-only live page listing the name of every VeltLauncher user & active key holder'
   );
   // Ensure #📜│admin-logs exists right away too
   await ensurePrivateOwnerChannel(
@@ -204,7 +204,7 @@ async function syncActiveUsersChannel() {
 
   const embed = new EmbedBuilder()
     .setColor(0xe5a00d)
-    .setTitle('👥 VeltClient Users Directory')
+    .setTitle('👥 VeltLauncher Users Directory')
     .setDescription(sections.join('\n\n'))
     .setFooter({ text: `Total Keys: ${s.total} · Auto-refreshes every 60s · Audit log in #📜│admin-logs` })
     .setTimestamp();
@@ -334,7 +334,7 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('key-create')
-    .setDescription('Generate a new VeltClient access key with custom duration')
+    .setDescription('Generate a new VeltLauncher access key with custom duration')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption((o) =>
       o
@@ -354,12 +354,12 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('key-list')
-    .setDescription('View all VeltClient keys, active users, and live online status')
+    .setDescription('View all VeltLauncher keys, active users, and live online status')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
   new SlashCommandBuilder()
     .setName('key-edit')
-    .setDescription('Modify an existing VeltClient key duration')
+    .setDescription('Modify an existing VeltLauncher key duration')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption((o) => o.setName('key').setDescription('Key code (VELT-XXXX-XXXX-XXXX)').setRequired(true))
     .addStringOption((o) =>
@@ -501,15 +501,15 @@ client.on('interactionCreate', async (interaction) => {
             try {
               const buyerEmbed = new EmbedBuilder()
                 .setColor(0xe5a00d)
-                .setTitle('🔑 Your VeltClient Access Key')
+                .setTitle('🔑 Your VeltLauncher Access Key')
                 .setDescription(
-                  `Hey ${targetMember.user.username}! Your **VeltClient** access key is ready.\n\n` +
+                  `Hey ${targetMember.user.username}! Your **VeltLauncher** access key is ready.\n\n` +
                     '• Long-press **Copy Text** on the key above (no extra symbols).\n' +
-                    '• Open **VeltClient**, paste your key, and tap **Activate VeltClient**.\n' +
+                    '• Open **VeltLauncher**, paste your key, and tap **Activate VeltLauncher**.\n' +
                     '• *Note: Your key locks to 1 device on first activation.*'
                 )
                 .addFields({ name: 'Plan Duration', value: rec.durationLabel, inline: true })
-                .setFooter({ text: 'VeltClient · Official Access Key' })
+                .setFooter({ text: 'VeltLauncher · Official Access Key' })
                 .setTimestamp();
               await targetMember.user.send({ content: rec.key, embeds: [buyerEmbed] });
               dmStatus = `✅ DM sent to ${targetMember.user.tag} (<@${targetMember.id}>)`;
@@ -523,7 +523,7 @@ client.on('interactionCreate', async (interaction) => {
 
         const embed = new EmbedBuilder()
           .setColor(0xe5a00d)
-          .setTitle('🔑 New VeltClient Access Key Generated')
+          .setTitle('🔑 New VeltLauncher Access Key Generated')
           .addFields(
             { name: 'Duration', value: rec.durationLabel, inline: true },
             { name: 'Buyer / Note', value: rec.note || '—', inline: true },
@@ -664,7 +664,7 @@ client.on('interactionCreate', async (interaction) => {
           });
           const embed = new EmbedBuilder()
             .setColor(0xe5a00d)
-            .setTitle('📊 VeltClient Live Users & Keys')
+            .setTitle('📊 VeltLauncher Live Users & Keys')
             .setDescription(rows.length ? rows.join('\n') : 'No active or unused keys right now. Click **Generate Key** to create one.')
             .addFields(
               { name: 'Online', value: String(s.online), inline: true },
@@ -676,7 +676,7 @@ client.on('interactionCreate', async (interaction) => {
           return;
         }
         if (customId === 'adm_create_key') {
-          const modal = new ModalBuilder().setCustomId('modal_adm_create').setTitle('Generate VeltClient Access Key');
+          const modal = new ModalBuilder().setCustomId('modal_adm_create').setTitle('Generate VeltLauncher Access Key');
           modal.addComponents(
             new ActionRowBuilder().addComponents(
               new TextInputBuilder().setCustomId('note').setLabel('Buyer Discord Username or User ID').setStyle(TextInputStyle.Short).setPlaceholder('e.g. kritkat__ (bot auto-DMs them the key!)').setRequired(true)
@@ -764,8 +764,8 @@ client.on('interactionCreate', async (interaction) => {
         }
       }
       const ticketTypes = {
-        ticket_setup: { slug: 'setup-and-connection', title: 'Setup & Connection', prompt: 'Share your Minecraft server address, edition (Java/Bedrock), and any **VeltClient Logs** output.' },
-        ticket_bug: { slug: 'bug-report', title: 'Bug Report', prompt: 'Describe the issue, your device (Android/PC), app version, and paste your **VeltClient Logs**.' },
+        ticket_setup: { slug: 'setup-and-connection', title: 'Setup & Connection', prompt: 'Share your Minecraft server address, edition (Java/Bedrock), and any **VeltLauncher Logs** output.' },
+        ticket_bug: { slug: 'bug-report', title: 'Bug Report', prompt: 'Describe the issue, your device (Android/PC), app version, and paste your **VeltLauncher Logs**.' },
         ticket_general: { slug: 'general-support', title: 'General / Billing Support', prompt: 'Let us know how we can help—an Owner/Staff member will reply shortly.' }
       };
 
@@ -820,8 +820,8 @@ client.on('interactionCreate', async (interaction) => {
         const embed = new EmbedBuilder()
           .setColor(0xe5a00d)
           .setTitle(`${info.title} #${ticketNum}`)
-          .setDescription(`Hi ${user}, thanks for reaching out to **VeltClient Support**.\n\n${info.prompt}`)
-          .setFooter({ text: `VeltClient Support · Ticket #${ticketNum}` })
+          .setDescription(`Hi ${user}, thanks for reaching out to **VeltLauncher Support**.\n\n${info.prompt}`)
+          .setFooter({ text: `VeltLauncher Support · Ticket #${ticketNum}` })
           .setTimestamp();
 
         const closeRow = new ActionRowBuilder().addComponents(
@@ -878,7 +878,7 @@ client.on('interactionCreate', async (interaction) => {
               return `[${ts}] ${m.author.tag}: ${body}`;
             });
             const transcriptText =
-              `VeltClient Ticket Transcript\nChannel: #${ch.name}\nTopic: ${ch.topic || 'N/A'}\nClosed By: ${user.tag}\nMessages: ${ordered.length}\n` +
+              `VeltLauncher Ticket Transcript\nChannel: #${ch.name}\nTopic: ${ch.topic || 'N/A'}\nClosed By: ${user.tag}\nMessages: ${ordered.length}\n` +
               `----------------------------------------\n` +
               lines.join('\n') +
               '\n';
@@ -908,7 +908,7 @@ client.on('interactionCreate', async (interaction) => {
                 const dmFile = new AttachmentBuilder(transcriptBuf, { name: `${ch.name}-transcript.txt` });
                 const dmEmbed = new EmbedBuilder()
                   .setColor(0xe5a00d)
-                  .setTitle(`Your VeltClient Ticket Transcript`)
+                  .setTitle(`Your VeltLauncher Ticket Transcript`)
                   .setDescription(
                     `Your ticket **#${ch.name}** in **${guild.name}** has been closed by ${user.tag}.\nAttached is a copy of your conversation transcript.`
                   )
@@ -1052,7 +1052,7 @@ client.on('interactionCreate', async (interaction) => {
       const rec = data.key;
       const embed = new EmbedBuilder()
         .setColor(0xe5a00d)
-        .setTitle('🔑 New VeltClient Access Key Generated')
+        .setTitle('🔑 New VeltLauncher Access Key Generated')
         .setDescription(`\`\`\`\n${rec.key}\n\`\`\``)
         .addFields(
           { name: 'Duration', value: rec.durationLabel, inline: true },
@@ -1072,7 +1072,7 @@ client.on('interactionCreate', async (interaction) => {
       });
       const embed = new EmbedBuilder()
         .setColor(0xe5a00d)
-        .setTitle('📊 VeltClient Live Users & Keys')
+        .setTitle('📊 VeltLauncher Live Users & Keys')
         .setDescription(rows.length ? rows.join('\n') : 'No keys created yet. Run `/key-create` to generate one.')
         .addFields(
           { name: 'Online', value: String(s.online), inline: true },
@@ -1133,13 +1133,13 @@ client.on('guildMemberAdd', async (member) => {
       .setColor(0xe5a00d)
       .setTitle(`Welcome to ${member.guild.name}`)
       .setDescription(
-        `Hey ${member}, welcome to **VeltClient**!\n\n` +
+        `Hey ${member}, welcome to **VeltLauncher**!\n\n` +
           (rulesCh ? `• Read the rules in ${rulesCh}\n` : '') +
           (dlCh ? `• Grab the latest Android & PC builds in ${dlCh}\n` : '') +
           `• You are member **#${member.guild.memberCount}**`
       )
       .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
-      .setFooter({ text: 'VeltClient · Official Community' })
+      .setFooter({ text: 'VeltLauncher · Official Community' })
       .setTimestamp();
 
     await target.send({ content: `Welcome ${member}!`, embeds: [embed] });
@@ -1148,10 +1148,10 @@ client.on('guildMemberAdd', async (member) => {
   }
 });
 
-const VELTAFK_SYSTEM_PROMPT = `You are the official VeltClient Support Assistant inside the VeltClient Discord server.
-Answer accurately, concisely, and naturally ONLY for questions about VeltClient or this Discord server.
+const VELTAFK_SYSTEM_PROMPT = `You are the official VeltLauncher Support Assistant inside the VeltLauncher Discord server.
+Answer accurately, concisely, and naturally ONLY for questions about VeltLauncher or this Discord server.
 Knowledge Base:
-- Product: VeltClient — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows/macOS/Linux).
+- Product: VeltLauncher — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows/macOS/Linux).
 - Pricing (USD) & Discounts (longer plans are cheaper per day):
   • Weekly (7 Days): $1.49 (~$0.21/day)
   • Monthly (30 Days): $3.99 (~$0.13/day — Save 37%)
@@ -1160,18 +1160,18 @@ Knowledge Base:
   • Lifetime Access: $49.99 (one-time payment, all future updates)
 - How to buy: Check #pricing, open a General / Billing ticket in #tickets, pay, and receive your VELT-XXXX-XXXX-XXXX access key.
 - Keys & Device Lock: Each key locks to 1 device on first activation and verifies live. Open a ticket in #tickets for device resets or renewals.
-- Android Setup: Download VeltClient APK from #downloads, set Battery Usage to Unrestricted for 24/7 background AFK, enter your access key, tap Sign In on the Microsoft Account card, approve in Chrome, then add your Java server (port is optional for Java; SRV records resolve automatically).
-- PC Setup: Extract VeltClient-PC.zip, install Node.js LTS, run Start-VeltClient.bat (Windows) or ./start-veltafk.sh (macOS/Linux). Both Java and Bedrock work live on PC.
+- Android Setup: Download VeltLauncher APK from #downloads, set Battery Usage to Unrestricted for 24/7 background AFK, enter your access key, tap Sign In on the Microsoft Account card, approve in Chrome, then add your Java server (port is optional for Java; SRV records resolve automatically).
+- PC Setup: Extract VeltLauncher-PC.zip, install Node.js LTS, run Start-VeltLauncher.bat (Windows) or ./start-veltafk.sh (macOS/Linux). Both Java and Bedrock work live on PC.
 - Accounts & Safety: Official Microsoft accounts ONLY (no cracked/offline). Tokens stay on the user's own device.
 - Tickets: Open a ticket in #tickets (Setup & Connection, Bug Report, or General / Billing).
 - Vouches & Rules: Verified reviews in #vouches, rules in #rules, full guide in #tutorial, Owner is PRAT.
-- Strict rule: If the user asks anything completely unrelated to VeltClient or this Discord server (e.g. sports, politics, random trivia), reply with ONLY this exact sentence:
+- Strict rule: If the user asks anything completely unrelated to VeltLauncher or this Discord server (e.g. sports, politics, random trivia), reply with ONLY this exact sentence:
 Kindly ask questions regarding this server.`;
 
-const VELTAFK_OPEN_SYSTEM_PROMPT = `You are the official VeltClient AI Assistant inside the VeltClient Discord server.
-Answer ANY question freely, accurately, and concisely—whether it is about VeltClient, this Discord server, Minecraft, coding, sports, or general knowledge.
-VeltClient Knowledge Base:
-- Product: VeltClient — ultra-lightweight Minecraft AFK & Chat client (Android APK v1.2.2 with Java + Native Bedrock + Live Player List + Block Minimap + Named Inventory + PC edition).
+const VELTAFK_OPEN_SYSTEM_PROMPT = `You are the official VeltLauncher AI Assistant inside the VeltLauncher Discord server.
+Answer ANY question freely, accurately, and concisely—whether it is about VeltLauncher, this Discord server, Minecraft, coding, sports, or general knowledge.
+VeltLauncher Knowledge Base:
+- Product: VeltLauncher — ultra-lightweight Minecraft AFK & Chat client (Android APK v1.5.0 with Free Mode + Ad-Free Pro, Java 1.21.11 + Native Bedrock + Live Player List + Block Minimap + Named Inventory + PC edition).
 - Pricing (USD): Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
 - Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules, Owner is PRAT.`;
 
@@ -1270,7 +1270,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
   const q = question.toLowerCase();
   if (/^(hi+|hey+|hello+|yo+|sup+|hola|namaste)\b/.test(q) && q.length < 30) {
     return (
-      'Hey! 👋 Welcome to **VeltClient Support**.\n\n' +
+      'Hey! 👋 Welcome to **VeltLauncher Support**.\n\n' +
       'Ask me anything about **pricing**, **buying & activating keys**, **how to open tickets**, **Android 24/7 setup**, **PC / Bedrock**, **Microsoft login**, or **connection logs**!'
     );
   }
@@ -1287,7 +1287,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
   }
   if (/price|cost|plan|how much|subscription|buy|purchase|pay/.test(q)) {
     return (
-      '**VeltClient Plans (USD):**\n' +
+      '**VeltLauncher Plans (USD):**\n' +
       '• **Weekly (7 Days):** $1.49\n' +
       '• **Monthly (30 Days):** $3.99 *(Save 37%)*\n' +
       '• **3-Month (90 Days):** $9.99 *(Save 48%)*\n' +
@@ -1299,7 +1299,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
   if (/key|activate|license|expired|revoked|hwid|device|switch phone|reset/.test(q)) {
     return (
       '**Access Keys & Device Lock:**\n' +
-      '• Enter your `VELT-XXXX-XXXX-XXXX` key on the VeltClient launch screen to unlock the app.\n' +
+      '• Enter your `VELT-XXXX-XXXX-XXXX` key on the VeltLauncher launch screen to unlock the app.\n' +
       '• Each key locks to **1 device** on first activation and checks status automatically.\n' +
       '• Switched phones or need a duration upgrade/renewal? Open a **General / Billing** ticket in **#tickets** and Staff will reset your device lock or update your key.'
     );
@@ -1307,22 +1307,22 @@ async function answerSupportQuestion(question, _isOwner = false) {
   if (/android|apk|phone|battery|background|install|24\/7/.test(q)) {
     return (
       '**Android Setup (24/7 AFK):**\n' +
-      '1. Install the latest **VeltClient Android APK** and enter your access key.\n' +
-      '2. Set **Android Settings → Apps → VeltClient → Battery → Unrestricted** so Android keeps the Foreground Service alive with the screen off.\n' +
+      '1. Install the latest **VeltLauncher Android APK** and enter your access key.\n' +
+      '2. Set **Android Settings → Apps → VeltLauncher → Battery → Unrestricted** so Android keeps the Foreground Service alive with the screen off.\n' +
       '3. Tap **Sign In** on the Microsoft Account card, approve the code in Chrome, then add your Java server (port is optional for Java).'
     );
   }
   if (/pc|windows|mac|linux|computer|desktop|bedrock/.test(q)) {
     return (
       '**PC Client & Bedrock Support:**\n' +
-      '• **PC Client:** Extract `VeltClient-PC.zip`, install Node.js LTS, and run `Start-VeltClient.bat` (Windows) or `./start-veltafk.sh` (macOS/Linux). Opens at `http://localhost:3000` with **both Java and Bedrock** live!\n' +
+      '• **PC Client:** Extract `VeltLauncher-PC.zip`, install Node.js LTS, and run `Start-VeltLauncher.bat` (Windows) or `./start-veltafk.sh` (macOS/Linux). Opens at `http://localhost:3000` with **both Java and Bedrock** live!\n' +
       '• **Android APK:** Native **Java Edition** connects live today (with automatic DNS SRV resolution); native Android Bedrock RakNet support is planned for a future update.'
     );
   }
   if (/microsoft|login|sign in|code|safe|cracked|offline|ban/.test(q)) {
     return (
       '**Microsoft Login & Safety:**\n' +
-      '• VeltClient supports **official Microsoft accounts only** (no cracked/offline mode).\n' +
+      '• VeltLauncher supports **official Microsoft accounts only** (no cracked/offline mode).\n' +
       '• Login uses Microsoft\'s official OAuth2 device-code flow, and your token is cached **only on your own device**.\n' +
       '• Tap **Sign In** on the Microsoft Account card, copy the code, approve in Chrome, and switch back.'
     );
@@ -1330,23 +1330,23 @@ async function answerSupportQuestion(question, _isOwner = false) {
   if (/kick|timeout|connect|error|bug|crash|log|srv|port/.test(q)) {
     return (
       '**Troubleshooting Connection Issues:**\n' +
-      '1. Make sure you are on the latest **VeltClient** build.\n' +
+      '1. Make sure you are on the latest **VeltLauncher** build.\n' +
       '2. For Java servers, you can leave the Port blank (SRV domains resolve automatically).\n' +
-      '3. Tap the **`Logs`** button in the top-right corner of VeltClient, tap **Copy**, and open a **Bug Report** ticket in **#tickets** with your logs so Staff can fix it fast.'
+      '3. Tap the **`Logs`** button in the top-right corner of VeltLauncher, tap **Copy**, and open a **Bug Report** ticket in **#tickets** with your logs so Staff can fix it fast.'
     );
   }
   if (/download|apk|zip|link|file|version|update/.test(q)) {
     return (
-      '**Where to Download VeltClient:**\n' +
-      '• Check the **⬇️│downloads** channel for the latest **VeltClient** build.\n' +
+      '**Where to Download VeltLauncher:**\n' +
+      '• Check the **⬇️│downloads** channel for the latest **VeltLauncher** build.\n' +
       '• After installing, enter your `VELT-XXXX-XXXX-XXXX` access key on the launch screen to unlock the app.\n' +
       '• Need a key? Check **💎│pricing** and open a **General / Billing** ticket in **🎫│tickets**.'
     );
   }
-  if (/rule|vouch|legit|scam|trust|review|channel|owner|staff|veltafk|velt|about|what is this|server/.test(q)) {
+  if (/rule|vouch|legit|scam|trust|review|channel|owner|staff|veltafk|veltclient|veltlauncher|velt|about|what is this|server/.test(q)) {
     return (
-      '**About the VeltClient Server:**\n' +
-      '• **VeltClient** is an ultra-lightweight 24/7 Minecraft AFK & Chat client for Android & PC.\n' +
+      '**About the VeltLauncher Server:**\n' +
+      '• **VeltLauncher** is an ultra-lightweight 24/7 Minecraft AFK & Chat client for Android & PC.\n' +
       '• Check **⭐│vouches** for verified customer reviews, **📜│rules** for server rules, **📘│tutorial** for setup steps, and **🎫│tickets** to reach the Owner (**PRAT**).'
     );
   }
@@ -1371,7 +1371,7 @@ client.on('messageCreate', async (message) => {
               .setTitle('⭐ Please Follow the Vouch Format')
               .setDescription(
                 'Kindly post your vouch using the suggested format:\n' +
-                  '`+vouch @PRAT — Bought VeltClient (Android/PC), smooth setup & works 24/7!`\n\n' +
+                  '`+vouch @PRAT — Bought VeltLauncher (Android/PC), smooth setup & works 24/7!`\n\n' +
                   '*This off-format message will be auto-removed in 15 minutes.*'
               )
           ]
@@ -1395,7 +1395,7 @@ client.on('messageCreate', async (message) => {
     const embed = new EmbedBuilder()
       .setColor(0xe5a00d)
       .setDescription(reply)
-      .setFooter({ text: 'VeltClient Support Assistant' });
+      .setFooter({ text: 'VeltLauncher Support Assistant' });
     await message.reply({ embeds: [embed] });
   } catch (err) {
     console.error('[SupportQA] Error:', err.message);

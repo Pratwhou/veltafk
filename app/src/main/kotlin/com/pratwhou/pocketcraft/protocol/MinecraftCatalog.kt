@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /**
  * Ultra-lightweight Minecraft 1.21 item name & block-state map color lookup.
- * Uses zero bitmaps or heavy assets so VeltAFK stays under minimal RAM/CPU.
+ * Uses zero bitmaps or heavy assets so VeltLauncher stays under minimal RAM/CPU.
  */
 object MinecraftCatalog {
 

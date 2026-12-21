@@ -150,7 +150,7 @@ export const allInOneCommands = [
     .setName('giveaway-start')
     .setDescription('[Giveaway] Start an interactive button giveaway')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addStringOption((o) => o.setName('prize').setDescription('Prize (e.g. VeltClient Monthly Key)').setRequired(true))
+    .addStringOption((o) => o.setName('prize').setDescription('Prize (e.g. VeltLauncher Monthly Key)').setRequired(true))
     .addStringOption((o) => o.setName('duration').setDescription('Duration (e.g. 30m, 2h, 1d, 7d)').setRequired(true))
     .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners (1-20)').setMinValue(1).setMaxValue(20).setRequired(true))
     .addChannelOption((o) => o.setName('channel').setDescription('Channel to host in (defaults to current)')),
@@ -296,7 +296,7 @@ export function registerAllInOne(client) {
   client.on('guildMemberAdd', async (member) => {
     if (db.autoroleId) {
       const role = member.guild.roles.cache.get(db.autoroleId) || (await member.guild.roles.fetch(db.autoroleId).catch(() => null));
-      if (role) await member.roles.add(role, 'VeltClient AutoRole').catch(() => {});
+      if (role) await member.roles.add(role, 'VeltLauncher AutoRole').catch(() => {});
     }
     sendModLog(
       member.guild,
@@ -360,9 +360,9 @@ export function registerAllInOne(client) {
         try {
           await message.guild.members.ban(offender.id, {
             deleteMessageSeconds: 3600,
-            reason: 'VeltClient Anti-Spam Trap triggered (soft-ban)'
+            reason: 'VeltLauncher Anti-Spam Trap triggered (soft-ban)'
           });
-          await message.guild.members.unban(offender.id, 'VeltClient Anti-Spam Trap soft-ban complete');
+          await message.guild.members.unban(offender.id, 'VeltLauncher Anti-Spam Trap soft-ban complete');
           sendModLog(
             message.guild,
             '🍯 Anti-Spam Trap Triggered (Soft-Banned)',
@@ -370,7 +370,7 @@ export function registerAllInOne(client) {
             0xed4245
           );
         } catch (err) {
-          await message.member?.kick('VeltClient Anti-Spam Trap triggered').catch(() => {});
+          await message.member?.kick('VeltLauncher Anti-Spam Trap triggered').catch(() => {});
           sendModLog(
             message.guild,
             '🍯 Anti-Spam Trap Triggered (Kicked)',
@@ -434,7 +434,7 @@ export function registerAllInOne(client) {
         if (times.length >= 5) {
           spamTracker.set(message.author.id, []);
           await message.delete().catch(() => {});
-          await message.member?.timeout(60_000, 'VeltClient AutoMod: Anti-Spam').catch(() => {});
+          await message.member?.timeout(60_000, 'VeltLauncher AutoMod: Anti-Spam').catch(() => {});
           message.channel.send(`🛡️ ${message.author} was timed out for **1 minute** for spamming.`).then((m) => setTimeout(() => m.delete().catch(() => {}), 7000)).catch(() => {});
           sendModLog(message.guild, '🛡️ AutoMod: Anti-Spam', `Timed out ${message.author} for 1m in ${message.channel}`, 0xed4245);
           return;
@@ -551,7 +551,7 @@ export async function handleAllInOneCommand(interaction, client) {
 
   if (commandName === 'unban') {
     const uid = interaction.options.getString('userid', true).trim();
-    const reason = interaction.options.getString('reason') || 'Unbanned via VeltClient';
+    const reason = interaction.options.getString('reason') || 'Unbanned via VeltLauncher';
     await guild.members.unban(uid, reason);
     await interaction.reply({ content: `✅ Unbanned user ID \`${uid}\` (${reason}).` });
     sendModLog(guild, '✅ Member Unbanned', `**User ID:** \`${uid}\`\n**By:** ${interaction.user}\n**Reason:** ${reason}`, 0x3ba55c);
@@ -561,7 +561,7 @@ export async function handleAllInOneCommand(interaction, client) {
   if (commandName === 'untimeout') {
     const user = interaction.options.getUser('member', true);
     const member = await guild.members.fetch(user.id);
-    await member.timeout(null, 'Timeout removed via VeltClient');
+    await member.timeout(null, 'Timeout removed via VeltLauncher');
     await interaction.reply({ content: `✅ Removed timeout from **${user.tag}**.` });
     return true;
   }
@@ -647,7 +647,7 @@ export async function handleAllInOneCommand(interaction, client) {
     saveData();
     const embed = new EmbedBuilder()
       .setColor(0xe5a00d)
-      .setTitle('🛡️ VeltClient AutoMod Settings')
+      .setTitle('🛡️ VeltLauncher AutoMod Settings')
       .addFields(
         { name: 'Anti-Invite', value: db.automod.antiInvite ? '✅ ON' : '❌ OFF', inline: true },
         { name: 'Anti-Spam', value: db.automod.antiSpam ? '✅ ON' : '❌ OFF', inline: true },

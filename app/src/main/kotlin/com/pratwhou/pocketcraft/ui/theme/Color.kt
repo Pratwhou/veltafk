@@ -2,7 +2,7 @@ package com.pratwhou.pocketcraft.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// VeltAFK — Matte Obsidian & Warm Stone palette (handcrafted utility aesthetic)
+// VeltLauncher — Matte Obsidian & Warm Stone palette (handcrafted utility aesthetic)
 val CanvasBg = Color(0xFF0E0F11)
 val Surface1 = Color(0xFF15171B)
 val Surface2 = Color(0xFF1D2026)

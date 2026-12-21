@@ -4,7 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
-private val VeltAfkColorScheme = darkColorScheme(
+private val VeltLauncherColorScheme = darkColorScheme(
     primary = ActionFill,
     onPrimary = ActionInk,
     secondary = JavaBlue,
@@ -23,7 +23,7 @@ private val VeltAfkColorScheme = darkColorScheme(
 @Composable
 fun PocketCraftTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = VeltAfkColorScheme,
+        colorScheme = VeltLauncherColorScheme,
         content = content
     )
 }

@@ -205,7 +205,7 @@ object PocketCraftController {
         val cleanKey = keyInput.trim().uppercase()
         val cleanUrl = serverUrlInput.trim().trimEnd('/').ifBlank { LicenseClient.DEFAULT_LICENSE_SERVER }
         if (cleanKey.isBlank()) {
-            _uiState.update { it.copy(license = it.license.copy(error = "Enter your VeltClient access key.")) }
+            _uiState.update { it.copy(license = it.license.copy(error = "Enter your VeltLauncher access key.")) }
             return
         }
         _uiState.update {
@@ -315,7 +315,7 @@ object PocketCraftController {
                             license = it.license.copy(
                                 licensed = false,
                                 checking = false,
-                                error = res.reason ?: "Your VeltClient key expired or was revoked."
+                                error = res.reason ?: "Your VeltLauncher key expired or was revoked."
                             )
                         )
                     }
@@ -328,7 +328,7 @@ object PocketCraftController {
     fun connect(server: ServerEntry, forceFreshAuth: Boolean = false) {
         if (appContext == null) return
         if (!_uiState.value.license.licensed && !_uiState.value.freeMode) {
-            _uiState.update { it.copy(lastError = "Activate a valid VeltClient key or continue in Free Mode.") }
+            _uiState.update { it.copy(lastError = "Activate a valid VeltLauncher key or continue in Free Mode.") }
             return
         }
         val cachedUser = store?.loadAuthToken(server.accountLabel)?.username
@@ -548,7 +548,7 @@ class PocketCraftService : Service() {
                         "Active AFK Session",
                         NotificationManager.IMPORTANCE_LOW
                     ).apply {
-                        description = "Keeps VeltClient connected 24/7 in the background"
+                        description = "Keeps VeltLauncher connected 24/7 in the background"
                     }
                 )
             }
@@ -580,7 +580,7 @@ class PocketCraftService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val title = state.activeServer?.name ?: "VeltClient"
+            val title = state.activeServer?.name ?: "VeltLauncher"
             val body = if (state.connectionState == ConnectionState.ONLINE) {
                 "Online · HP ${state.stats.health.toInt()}/20 · Food ${state.stats.food}/20"
             } else {
@@ -654,13 +654,13 @@ class PocketCraftService : Service() {
     private fun acquireLocks() {
         try {
             val pm = getSystemService(PowerManager::class.java)
-            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VeltClient::AfkWakeLock")?.apply {
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VeltLauncher::AfkWakeLock")?.apply {
                 setReferenceCounted(false)
                 acquire()
             }
             val wm = applicationContext.getSystemService(WifiManager::class.java)
             @Suppress("DEPRECATION")
-            wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "VeltClient::WifiLock")?.apply {
+            wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "VeltLauncher::WifiLock")?.apply {
                 setReferenceCounted(false)
                 acquire()
             }
