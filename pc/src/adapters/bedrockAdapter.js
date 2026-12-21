@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import bedrock from 'bedrock-protocol';
 import { parseBedrockChat, stripLegacyCodes } from '../utils/chatParser.js';
@@ -295,7 +296,18 @@ export class BedrockAdapter extends EventEmitter {
     });
 
     client.on('error', (err) => {
-      this.emit('error', { message: err?.message || String(err) });
+      const msg = err?.message || String(err);
+      if (/401|UNAUTHORIZED|invalid_grant/i.test(msg) && this.authCacheDir) {
+        try {
+          fs.rmSync(this.authCacheDir, { recursive: true, force: true });
+          fs.mkdirSync(this.authCacheDir, { recursive: true });
+        } catch {}
+        this.emit('error', {
+          message: `${msg} — Cleared stale Bedrock auth cache; click Connect again to sign in fresh.`
+        });
+        return;
+      }
+      this.emit('error', { message: msg });
     });
 
     client.on('close', () => {

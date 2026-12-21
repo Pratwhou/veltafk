@@ -1281,6 +1281,8 @@ socket.on('bootstrap', (data) => {
   state.inventory = data.inventory || null;
   state.window = data.window || null;
   state.mapPaused = Boolean(data.mapPaused);
+  state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
+  state.activeSessionId = data.activeSessionId || null;
 
   renderStatus();
   renderStats();
@@ -1289,9 +1291,10 @@ socket.on('bootstrap', (data) => {
   renderActiveWindow();
   renderAfkSettings();
   syncMapPauseUI();
+  renderMultiAccountUI();
 
+  els.chatLog.innerHTML = '';
   if (Array.isArray(data.chatHistory) && data.chatHistory.length > 0) {
-    els.chatLog.innerHTML = '';
     for (const msg of data.chatHistory) {
       appendChatMessage(msg, false);
     }
@@ -1308,6 +1311,30 @@ socket.on('configUpdate', (cfg) => {
   renderServerList();
   renderMacros();
   renderAfkSettings();
+  renderMultiAccountUI();
+});
+
+socket.on('sessionsUpdate', ({ activeSessionId, sessions } = {}) => {
+  state.activeSessionId = activeSessionId || null;
+  state.sessions = Array.isArray(sessions) ? sessions : [];
+  renderMultiAccountUI();
+});
+
+socket.on('chatReplay', (history) => {
+  els.chatLog.innerHTML = '';
+  if (Array.isArray(history)) {
+    for (const msg of history) {
+      appendChatMessage(msg, false);
+    }
+    els.chatLog.scrollTop = els.chatLog.scrollHeight;
+  }
+});
+
+socket.on('accountLoggedIn', (acc) => {
+  if (acc) {
+    showToast(`Signed in as ${acc.username} (${acc.edition.toUpperCase()})`, 'success', 3500);
+  }
+  renderMultiAccountUI();
 });
 
 socket.on('status', (status) => {
@@ -1387,8 +1414,291 @@ socket.on('disconnect', () => {
   els.headerStatusText.textContent = 'Phone socket reconnecting...';
 });
 
+/* ---------- Simultaneous Multi-Account Manager & Live Session Switcher ---------- */
+
+state.sessions = [];
+state.activeSessionId = null;
+
+function ensureMultiAccountStyles() {
+  if (document.getElementById('vl-multi-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'vl-multi-styles';
+  style.textContent = `
+    #vl-sessions-bar {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 8px 14px; background: #12141B; border-bottom: 1px solid #232735;
+    }
+    #vl-sessions-bar.hidden { display: none; }
+    .vl-sess-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
+      border-radius: 999px; background: #1A1D28; border: 1px solid #2A2F40;
+      color: #D7DCE8; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .vl-sess-pill.is-selected {
+      background: rgba(229,160,13,0.16); border-color: #E5A00D; color: #FFE3A3;
+    }
+    .vl-sess-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748B; }
+    .vl-sess-dot.online { background: #34D399; box-shadow: 0 0 6px #34D399; }
+    .vl-sess-dot.connecting, .vl-sess-dot.authenticating, .vl-sess-dot.reconnecting { background: #E5A00D; }
+    .vl-sess-close {
+      background: transparent; border: none; color: #94A3B8; cursor: pointer;
+      font-size: 14px; line-height: 1; padding: 0 2px;
+    }
+    .vl-sess-close:hover { color: #F87171; }
+    #vl-accounts-card {
+      background: #14161F; border: 1px solid #262A38; border-radius: 14px;
+      padding: 14px; margin-bottom: 14px;
+    }
+    .vl-acc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .vl-acc-title { font-size: 14px; font-weight: 700; color: #F5F7FA; }
+    .vl-acc-sub { font-size: 11px; color: #8B93A7; }
+    .vl-acc-form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .vl-acc-input, .vl-acc-select {
+      background: #0D0E14; border: 1px solid #2A2F40; border-radius: 9px;
+      color: #F2F4F8; padding: 8px 10px; font-size: 12.5px;
+    }
+    .vl-acc-input { flex: 1 1 140px; min-width: 120px; }
+    .vl-acc-btn {
+      background: #E5A00D; color: #0D0E12; border: none; border-radius: 9px;
+      padding: 8px 13px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .vl-acc-btn:hover { filter: brightness(1.08); }
+    .vl-acc-btn.secondary {
+      background: #1E2230; color: #E2E8F0; border: 1px solid #31374B;
+    }
+    .vl-acc-btn.danger {
+      background: rgba(239,68,68,0.14); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.35);
+    }
+    .vl-acc-list { display: flex; flex-direction: column; gap: 8px; }
+    .vl-acc-row {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      background: #0F1118; border: 1px solid #232735; border-radius: 10px; padding: 9px 11px;
+    }
+    .vl-acc-meta { display: flex; align-items: center; gap: 8px; min-width: 140px; }
+    .vl-acc-badge {
+      font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 5px;
+      text-transform: uppercase; background: rgba(59,130,246,0.18); color: #93C5FD;
+    }
+    .vl-acc-badge.bedrock { background: rgba(168,85,247,0.18); color: #D8B4FE; }
+    .vl-acc-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  `;
+  document.head.appendChild(style);
+}
+
+function ensureMultiAccountContainers() {
+  ensureMultiAccountStyles();
+
+  // 1. Live Multi-Account Sessions Bar (mounted right under top header)
+  if (!document.getElementById('vl-sessions-bar')) {
+    const bar = document.createElement('div');
+    bar.id = 'vl-sessions-bar';
+    bar.className = 'hidden';
+    const header = document.querySelector('header');
+    if (header && header.parentNode) {
+      header.parentNode.insertBefore(bar, header.nextSibling);
+    } else {
+      document.body.prepend(bar);
+    }
+  }
+
+  // 2. Dedicated Microsoft Accounts Login Manager Card at top of Connect Tab
+  if (!document.getElementById('vl-accounts-card')) {
+    const connectTab = document.getElementById('tab-connect');
+    if (connectTab) {
+      const card = document.createElement('section');
+      card.id = 'vl-accounts-card';
+      card.innerHTML = `
+        <div class="vl-acc-head">
+          <div>
+            <div class="vl-acc-title">Microsoft Accounts · Multi-Account Runner</div>
+            <div class="vl-acc-sub">Sign in as many accounts as you want &amp; run them simultaneously</div>
+          </div>
+          <button type="button" id="vl-btn-launch-all" class="vl-acc-btn secondary" title="Launch all logged-in accounts onto selected server">Launch All</button>
+        </div>
+        <form id="vl-acc-login-form" class="vl-acc-form">
+          <input id="vl-acc-label" class="vl-acc-input" type="text" placeholder="Account label (e.g. main, alt-1, alt-2)" required />
+          <select id="vl-acc-edition" class="vl-acc-select">
+            <option value="java">Java Edition</option>
+            <option value="bedrock">Bedrock Edition</option>
+          </select>
+          <button type="submit" id="vl-btn-login-acc" class="vl-acc-btn">+ Login Account</button>
+        </form>
+        <div id="vl-acc-list" class="vl-acc-list"></div>
+      `;
+      connectTab.prepend(card);
+
+      const form = card.querySelector('#vl-acc-login-form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const labelEl = card.querySelector('#vl-acc-label');
+        const edEl = card.querySelector('#vl-acc-edition');
+        const btn = card.querySelector('#vl-btn-login-acc');
+        const label = labelEl.value.trim();
+        const edition = edEl.value;
+        if (!label) return;
+        btn.disabled = true;
+        btn.textContent = 'Waiting for Microsoft...';
+        showToast(`Starting Microsoft sign-in for "${label}" (${edition.toUpperCase()})...`, 'info', 3000);
+        socket.emit('loginAccount', { label, edition, forceFresh: false }, (res) => {
+          btn.disabled = false;
+          btn.textContent = '+ Login Account';
+          if (res?.ok) {
+            labelEl.value = '';
+          } else if (res?.error) {
+            showToast(res.error, 'error', 4500);
+          }
+        });
+      });
+
+      card.querySelector('#vl-btn-launch-all').addEventListener('click', () => {
+        const accounts = Array.isArray(state.config.accounts) ? state.config.accounts : [];
+        const servers = Array.isArray(state.config.servers) ? state.config.servers : [];
+        if (!accounts.length) {
+          showToast('Log in at least one account first.', 'warn', 3000);
+          return;
+        }
+        let launched = 0;
+        for (const acc of accounts) {
+          const srv = servers.find((s) => s.edition === acc.edition);
+          if (srv) {
+            socket.emit('connectServer', { serverId: srv.id, accountLabel: acc.label });
+            launched++;
+          }
+        }
+        if (launched > 0) {
+          showToast(`Launching ${launched} account(s) simultaneously!`, 'success', 3000);
+        } else {
+          showToast('Add a matching Java/Bedrock server first.', 'warn', 3000);
+        }
+      });
+    }
+  }
+}
+
+function renderMultiAccountUI() {
+  ensureMultiAccountContainers();
+
+  // Render Live Simultaneous Sessions Bar
+  const bar = document.getElementById('vl-sessions-bar');
+  if (bar) {
+    const list = state.sessions || [];
+    if (list.length === 0) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+    } else {
+      bar.classList.remove('hidden');
+      bar.innerHTML = '';
+      for (const s of list) {
+        const pill = document.createElement('div');
+        pill.className = `vl-sess-pill${s.selected ? ' is-selected' : ''}`;
+        pill.innerHTML = `
+          <span class="vl-sess-dot ${s.state || ''}"></span>
+          <span>${s.username || s.accountLabel} · ${s.serverName}</span>
+          <button type="button" class="vl-sess-close" title="Disconnect this account">&times;</button>
+        `;
+        pill.addEventListener('click', (ev) => {
+          if (ev.target.closest('.vl-sess-close')) return;
+          socket.emit('selectSession', s.id);
+        });
+        pill.querySelector('.vl-sess-close').addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          socket.emit('disconnectSession', s.id);
+        });
+        bar.appendChild(pill);
+      }
+      if (list.length > 1) {
+        const stopAll = document.createElement('button');
+        stopAll.type = 'button';
+        stopAll.className = 'vl-acc-btn danger';
+        stopAll.style.marginLeft = 'auto';
+        stopAll.style.padding = '4px 10px';
+        stopAll.textContent = `Disconnect All (${list.length})`;
+        stopAll.addEventListener('click', () => socket.emit('disconnectAllSessions'));
+        bar.appendChild(stopAll);
+      }
+    }
+  }
+
+  // Render Logged-In Microsoft Accounts List
+  const accList = document.getElementById('vl-acc-list');
+  if (accList) {
+    const accounts = Array.isArray(state.config.accounts) ? state.config.accounts : [];
+    const servers = Array.isArray(state.config.servers) ? state.config.servers : [];
+    if (accounts.length === 0) {
+      accList.innerHTML = '<div class="vl-acc-sub">No accounts signed in yet. Enter a label above and click <strong>+ Login Account</strong>.</div>';
+      return;
+    }
+    accList.innerHTML = '';
+    for (const acc of accounts) {
+      const matchingServers = servers.filter((s) => s.edition === acc.edition);
+      const row = document.createElement('div');
+      row.className = 'vl-acc-row';
+
+      const meta = document.createElement('div');
+      meta.className = 'vl-acc-meta';
+      meta.innerHTML = `
+        <span class="vl-acc-badge ${acc.edition}">${acc.edition}</span>
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#F5F7FA;">${acc.username || acc.label}</div>
+          <div style="font-size:11px;color:#8B93A7;">Label: ${acc.label}</div>
+        </div>
+      `;
+
+      const actions = document.createElement('div');
+      actions.className = 'vl-acc-actions';
+
+      const srvSel = document.createElement('select');
+      srvSel.className = 'vl-acc-select';
+      if (matchingServers.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = `No ${acc.edition} server saved`;
+        srvSel.appendChild(opt);
+      } else {
+        for (const s of matchingServers) {
+          const opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = `${s.name} (${s.host})`;
+          srvSel.appendChild(opt);
+        }
+      }
+
+      const launchBtn = document.createElement('button');
+      launchBtn.type = 'button';
+      launchBtn.className = 'vl-acc-btn';
+      launchBtn.textContent = 'Connect';
+      launchBtn.disabled = matchingServers.length === 0;
+      launchBtn.addEventListener('click', () => {
+        if (!srvSel.value) return;
+        socket.emit('connectServer', { serverId: srvSel.value, accountLabel: acc.label }, (res) => {
+          if (res?.ok) {
+            showToast(`Launching ${acc.username || acc.label}...`, 'info', 2200);
+          } else if (res?.error) {
+            showToast(res.error, 'error', 4000);
+          }
+        });
+      });
+
+      const logoutBtn = document.createElement('button');
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'vl-acc-btn danger';
+      logoutBtn.textContent = 'Sign Out';
+      logoutBtn.addEventListener('click', () => {
+        socket.emit('logoutAccount', { id: acc.id, label: acc.label, edition: acc.edition }, () => {
+          showToast(`Signed out ${acc.label}`, 'info', 2200);
+        });
+      });
+
+      actions.append(srvSel, launchBtn, logoutBtn);
+      row.append(meta, actions);
+      accList.appendChild(row);
+    }
+  }
+}
+
 /* ---------- Initial Paint & Service Worker Registration ---------- */
 
+renderMultiAccountUI();
 renderInventoryAndHotbar();
 renderStats();
 resizeMinimapCanvas();

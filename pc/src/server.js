@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server as SocketIOServer } from 'socket.io';
+import prismarineAuth from 'prismarine-auth';
+const { Authflow, Titles } = prismarineAuth;
 import { JavaAdapter } from './adapters/javaAdapter.js';
 import { BedrockAdapter } from './adapters/bedrockAdapter.js';
 
@@ -15,15 +17,17 @@ const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const AUTH_CACHE_DIR = path.join(ROOT_DIR, 'auth-cache');
+const BEDROCK_AUTH_CACHE_DIR = path.join(AUTH_CACHE_DIR, 'bedrock');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
-// Ensure required directories exist
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(AUTH_CACHE_DIR, { recursive: true });
+fs.mkdirSync(BEDROCK_AUTH_CACHE_DIR, { recursive: true });
 
 const DEFAULT_CONFIG = {
+  accounts: [],
   servers: [
     {
       id: 'sample-java',
@@ -40,7 +44,7 @@ const DEFAULT_CONFIG = {
       edition: 'bedrock',
       host: 'play.example.net',
       port: 19132,
-      accountLabel: 'main-account',
+      accountLabel: 'bedrock-main',
       version: ''
     }
   ],
@@ -65,6 +69,7 @@ function loadConfig() {
     }
     const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     return {
+      accounts: Array.isArray(raw.accounts) ? raw.accounts : [],
       servers: Array.isArray(raw.servers) ? raw.servers : DEFAULT_CONFIG.servers,
       macros: Array.isArray(raw.macros) ? raw.macros : DEFAULT_CONFIG.macros,
       afk: { ...DEFAULT_CONFIG.afk, ...(raw.afk || {}) }
@@ -85,31 +90,109 @@ function saveConfig() {
   }
 }
 
-// Live session state (replayed to newly connected mobile browser clients)
 const MAX_CHAT_HISTORY = 150;
-let activeAdapter = null;
-let lastServerConfig = null;
-let sessionState = {
-  status: {
+
+// Simultaneous Multi-Account Session Registry: Map<sessionId, SessionRecord>
+const sessions = new Map();
+let activeSessionId = null;
+let pendingAccountLogin = null;
+
+function createIdleStatus() {
+  return {
     state: 'disconnected',
     message: 'Idle — pick a server to connect',
     edition: null,
     username: null,
     server: null
-  },
-  stats: null,
-  msaCode: null,
-  inventory: null,
-  window: null,
-  mapPaused: false,
-  chatHistory: []
-};
+  };
+}
 
-function appendChatHistory(msg) {
-  sessionState.chatHistory.push(msg);
-  if (sessionState.chatHistory.length > MAX_CHAT_HISTORY) {
-    sessionState.chatHistory.shift();
+function getActiveSession() {
+  if (activeSessionId && sessions.has(activeSessionId)) {
+    return sessions.get(activeSessionId);
   }
+  const first = sessions.values().next().value || null;
+  activeSessionId = first ? first.id : null;
+  return first;
+}
+
+function serializeSessionsSummary() {
+  return [...sessions.values()].map((s) => ({
+    id: s.id,
+    serverName: s.serverCfg.name,
+    host: s.serverCfg.host,
+    port: s.serverCfg.port,
+    edition: s.serverCfg.edition,
+    accountLabel: s.serverCfg.accountLabel,
+    username: s.status.username || s.serverCfg.accountLabel,
+    state: s.status.state,
+    message: s.status.message,
+    hp: s.stats?.health ?? null,
+    ping: s.stats?.ping ?? null,
+    selected: s.id === activeSessionId
+  }));
+}
+
+function broadcastSessions() {
+  io.emit('sessionsUpdate', {
+    activeSessionId,
+    sessions: serializeSessionsSummary()
+  });
+}
+
+function emitFullSelectedState(target = io) {
+  const s = getActiveSession();
+  target.emit('status', s ? s.status : createIdleStatus());
+  target.emit('stats', s ? s.stats : null);
+  target.emit('inventoryUpdate', s ? s.inventory : null);
+  target.emit('windowClose', {});
+  if (s?.window) target.emit('windowOpen', s.window);
+  target.emit('mapPaused', s ? s.mapPaused : false);
+  target.emit('chatReplay', s ? s.chatHistory : []);
+  if (s?.msaCode) {
+    target.emit('msaCode', s.msaCode);
+  } else if (pendingAccountLogin?.msaCode) {
+    target.emit('msaCode', pendingAccountLogin.msaCode);
+  } else {
+    target.emit('msaClear');
+  }
+}
+
+function upsertAccountRecord({ label, edition, username = null }) {
+  const cleanLabel = String(label || '').trim().slice(0, 48);
+  const cleanEd = edition === 'bedrock' ? 'bedrock' : 'java';
+  if (!cleanLabel) return null;
+  const id = `${cleanEd}:${cleanLabel.toLowerCase()}`;
+  const existing = appConfig.accounts.find((a) => a.id === id);
+  if (existing) {
+    if (username) existing.username = username;
+    existing.lastUsedAt = Date.now();
+  } else {
+    appConfig.accounts.unshift({
+      id,
+      label: cleanLabel,
+      edition: cleanEd,
+      username: username || cleanLabel,
+      lastUsedAt: Date.now()
+    });
+  }
+  saveConfig();
+  broadcastConfig();
+  return appConfig.accounts.find((a) => a.id === id);
+}
+
+function clearAccountCache(label, edition) {
+  const dir = edition === 'bedrock' ? BEDROCK_AUTH_CACHE_DIR : AUTH_CACHE_DIR;
+  const hash = crypto.createHash('sha1').update(String(label || '')).digest('hex').slice(0, 6);
+  try {
+    if (fs.existsSync(dir)) {
+      for (const f of fs.readdirSync(dir)) {
+        if (f.startsWith(`${hash}_`)) {
+          fs.rmSync(path.join(dir, f), { force: true });
+        }
+      }
+    }
+  } catch {}
 }
 
 const app = express();
@@ -122,12 +205,13 @@ app.use(express.static(PUBLIC_DIR, {
   }
 }));
 
-// Health & Config REST API
 app.get('/api/health', (_req, res) => {
+  const s = getActiveSession();
   res.json({
     ok: true,
-    status: sessionState.status.state,
-    edition: sessionState.status.edition,
+    activeSessions: sessions.size,
+    status: s ? s.status.state : 'disconnected',
+    edition: s ? s.status.edition : null,
     uptimeSec: Math.floor(process.uptime())
   });
 });
@@ -158,12 +242,12 @@ function sanitizeServerInput(input) {
   const version = String(input?.version || '').trim().slice(0, 24);
 
   if (!host || host.length > 255 || /\s/.test(host)) {
-    throw new Error('Enter a valid server host or IP address.');
+    throw new Error('Please enter a valid server host or IP address.');
   }
 
   return {
-    id: input?.id && typeof input.id === 'string' ? input.id : crypto.randomUUID(),
-    name,
+    id: String(input?.id || crypto.randomUUID()),
+    name: name || `${host}:${port}`,
     edition,
     host,
     port,
@@ -172,90 +256,148 @@ function sanitizeServerInput(input) {
   };
 }
 
-function stopActiveSession(reason = 'Disconnected') {
-  if (activeAdapter) {
-    try {
-      activeAdapter.removeAllListeners();
-      activeAdapter.disconnect(reason);
-    } catch {
-      // Ignore cleanup errors
-    }
-    activeAdapter = null;
+function stopSessionById(sessionId, reason = 'Disconnected by user') {
+  const rec = sessions.get(sessionId);
+  if (!rec) return;
+  sessions.delete(sessionId);
+  try {
+    rec.adapter.removeAllListeners();
+    rec.adapter.disconnect(reason);
+  } catch (err) {
+    console.warn('[server] Error stopping adapter:', err.message);
   }
-  sessionState.msaCode = null;
-  sessionState.stats = null;
-  sessionState.inventory = null;
-  sessionState.window = null;
-  sessionState.status = {
-    state: 'disconnected',
-    message: reason,
-    edition: null,
-    username: null,
-    server: null
-  };
-  io.emit('msaClear');
-  io.emit('status', sessionState.status);
-  io.emit('windowClose', { id: null });
+  if (activeSessionId === sessionId) {
+    const next = sessions.values().next().value || null;
+    activeSessionId = next ? next.id : null;
+  }
+  broadcastSessions();
+  emitFullSelectedState(io);
+}
+
+function stopAllSessions(reason = 'Disconnected by user') {
+  for (const id of [...sessions.keys()]) {
+    const rec = sessions.get(id);
+    if (!rec) continue;
+    try {
+      rec.adapter.removeAllListeners();
+      rec.adapter.disconnect(reason);
+    } catch {}
+    sessions.delete(id);
+  }
+  activeSessionId = null;
+  broadcastSessions();
+  emitFullSelectedState(io);
 }
 
 function startSession(rawServerConfig) {
   const serverCfg = sanitizeServerInput(rawServerConfig);
-  lastServerConfig = serverCfg;
+  const sessionKey = `${serverCfg.edition}:${serverCfg.accountLabel.toLowerCase()}@${serverCfg.host.toLowerCase()}:${serverCfg.port}`;
 
-  // Stop any existing session cleanly first
-  stopActiveSession('Switching servers...');
-  sessionState.chatHistory = [];
+  // If this exact account+server is already open, restart only that single session (keep all other accounts running!)
+  if (sessions.has(sessionKey)) {
+    stopSessionById(sessionKey, 'Restarting session...');
+  }
 
   const adapter =
     serverCfg.edition === 'bedrock'
-      ? new BedrockAdapter(AUTH_CACHE_DIR)
+      ? new BedrockAdapter(BEDROCK_AUTH_CACHE_DIR)
       : new JavaAdapter(AUTH_CACHE_DIR);
 
-  adapter.setMapPaused(sessionState.mapPaused);
-  activeAdapter = adapter;
+  const rec = {
+    id: sessionKey,
+    serverCfg,
+    adapter,
+    status: {
+      state: 'connecting',
+      message: `Connecting ${serverCfg.accountLabel} to ${serverCfg.host}:${serverCfg.port}...`,
+      edition: serverCfg.edition,
+      username: serverCfg.accountLabel,
+      server: `${serverCfg.host}:${serverCfg.port}`
+    },
+    stats: null,
+    msaCode: null,
+    inventory: null,
+    window: null,
+    mapPaused: false,
+    chatHistory: []
+  };
+
+  sessions.set(sessionKey, rec);
+  activeSessionId = sessionKey;
+  broadcastSessions();
+  emitFullSelectedState(io);
 
   adapter.on('msaCode', (payload) => {
-    const enriched = { ...payload, issuedAt: Date.now() };
-    sessionState.msaCode = enriched;
-    io.emit('msaCode', enriched);
+    const enriched = {
+      ...payload,
+      sessionId: sessionKey,
+      accountLabel: serverCfg.accountLabel,
+      edition: serverCfg.edition,
+      issuedAt: Date.now()
+    };
+    rec.msaCode = enriched;
+    if (activeSessionId === sessionKey) {
+      io.emit('msaCode', enriched);
+    }
+    broadcastSessions();
   });
 
   adapter.on('status', (status) => {
-    sessionState.status = status;
-    if (status.state === 'online' || status.state === 'disconnected') {
-      sessionState.msaCode = null;
-      io.emit('msaClear');
+    rec.status = status;
+    if (status.username) {
+      upsertAccountRecord({ label: serverCfg.accountLabel, edition: serverCfg.edition, username: status.username });
     }
-    io.emit('status', status);
+    if (status.state === 'online' || status.state === 'disconnected') {
+      rec.msaCode = null;
+      if (activeSessionId === sessionKey) io.emit('msaClear');
+    }
+    if (activeSessionId === sessionKey) {
+      io.emit('status', status);
+    }
+    broadcastSessions();
   });
 
   adapter.on('chat', (msg) => {
-    appendChatHistory(msg);
-    io.emit('chat', msg);
+    rec.chatHistory.push(msg);
+    if (rec.chatHistory.length > MAX_CHAT_HISTORY) rec.chatHistory.shift();
+    if (activeSessionId === sessionKey) {
+      io.emit('chat', msg);
+    }
   });
 
   adapter.on('stats', (stats) => {
-    sessionState.stats = stats;
-    io.emit('stats', stats);
+    rec.stats = stats;
+    if (activeSessionId === sessionKey) {
+      io.emit('stats', stats);
+    }
+    broadcastSessions();
   });
 
   adapter.on('mapUpdate', (mapData) => {
-    io.emit('mapUpdate', mapData);
+    if (activeSessionId === sessionKey) {
+      io.emit('mapUpdate', mapData);
+    }
   });
 
   adapter.on('inventoryUpdate', (inv) => {
-    sessionState.inventory = inv;
-    io.emit('inventoryUpdate', inv);
+    rec.inventory = inv;
+    if (activeSessionId === sessionKey) {
+      io.emit('inventoryUpdate', inv);
+    }
   });
 
   adapter.on('windowOpen', (win) => {
-    sessionState.window = win;
-    io.emit('windowOpen', win);
+    rec.window = win;
+    if (activeSessionId === sessionKey) {
+      io.emit('windowOpen', win);
+    }
   });
 
   adapter.on('windowClose', (payload) => {
-    sessionState.window = null;
-    io.emit('windowClose', payload);
+    rec.window = null;
+    if (activeSessionId === sessionKey) {
+      io.emit('windowClose', payload);
+    }
   });
 
   adapter.on('kicked', (payload) => {
@@ -267,33 +409,110 @@ function startSession(rawServerConfig) {
       plain: `Kicked: ${payload.reason}`,
       keywordHit: null
     };
-    appendChatHistory(sysMsg);
-    io.emit('chat', sysMsg);
-    io.emit('kicked', payload);
+    rec.chatHistory.push(sysMsg);
+    if (rec.chatHistory.length > MAX_CHAT_HISTORY) rec.chatHistory.shift();
+    if (activeSessionId === sessionKey) {
+      io.emit('chat', sysMsg);
+      io.emit('kicked', payload);
+    }
   });
 
   adapter.on('error', (payload) => {
-    io.emit('botError', payload);
+    io.emit('botError', { message: `[${rec.serverCfg.accountLabel}] ${payload?.message || 'Error'}` });
   });
 
   adapter.on('alert', (payload) => {
-    io.emit('alert', payload);
+    io.emit('alert', { ...payload, message: `[${rec.serverCfg.accountLabel}] ${payload?.message || ''}` });
   });
 
   adapter.connect(serverCfg, appConfig.afk);
+  return rec;
+}
+
+async function loginMicrosoftAccount({ label, edition = 'java', forceFresh = false }) {
+  const cleanLabel = String(label || '').trim().slice(0, 48);
+  const cleanEd = edition === 'bedrock' ? 'bedrock' : 'java';
+  if (!cleanLabel) throw new Error('Enter an account label (e.g. main, alt-1, alt-2).');
+  if (forceFresh) clearAccountCache(cleanLabel, cleanEd);
+
+  const cacheDir = cleanEd === 'bedrock' ? BEDROCK_AUTH_CACHE_DIR : AUTH_CACHE_DIR;
+  const authOptions =
+    cleanEd === 'bedrock'
+      ? { flow: 'live', authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo' }
+      : { flow: 'live', authTitle: Titles.MinecraftJava, deviceType: 'Win32' };
+
+  pendingAccountLogin = { label: cleanLabel, edition: cleanEd, msaCode: null };
+
+  const flow = new Authflow(cleanLabel, cacheDir, authOptions, (code) => {
+    const msaPayload = {
+      userCode: code.user_code,
+      verificationUri: code.verification_uri || 'https://www.microsoft.com/link',
+      expiresIn: code.expires_in || 900,
+      message: code.message || '',
+      accountLabel: cleanLabel,
+      edition: cleanEd,
+      issuedAt: Date.now()
+    };
+    if (pendingAccountLogin) pendingAccountLogin.msaCode = msaPayload;
+    io.emit('msaCode', msaPayload);
+  });
+
+  try {
+    let username = cleanLabel;
+    if (cleanEd === 'java') {
+      const mc = await flow.getMinecraftJavaToken({ fetchProfile: true });
+      username = mc?.profile?.name || cleanLabel;
+    } else {
+      const xbl = await flow.getXboxToken();
+      username = xbl?.userXUID ? `${cleanLabel} (XUID ${xbl.userXUID.slice(-4)})` : cleanLabel;
+    }
+    pendingAccountLogin = null;
+    io.emit('msaClear');
+    const saved = upsertAccountRecord({ label: cleanLabel, edition: cleanEd, username });
+    io.emit('accountLoggedIn', saved);
+    return saved;
+  } catch (err) {
+    pendingAccountLogin = null;
+    io.emit('msaClear');
+    throw err;
+  }
 }
 
 io.on('connection', (socket) => {
-  // Hydrate newly opened mobile browser tab with current session state
+  const active = getActiveSession();
   socket.emit('bootstrap', {
     config: appConfig,
-    status: sessionState.status,
-    stats: sessionState.stats,
-    msaCode: sessionState.msaCode,
-    inventory: sessionState.inventory,
-    window: sessionState.window,
-    mapPaused: sessionState.mapPaused,
-    chatHistory: sessionState.chatHistory
+    activeSessionId,
+    sessions: serializeSessionsSummary(),
+    status: active ? active.status : createIdleStatus(),
+    stats: active ? active.stats : null,
+    msaCode: active?.msaCode || pendingAccountLogin?.msaCode || null,
+    inventory: active ? active.inventory : null,
+    window: active ? active.window : null,
+    mapPaused: active ? active.mapPaused : false,
+    chatHistory: active ? active.chatHistory : []
+  });
+
+  // Dedicated Microsoft Account Login / Logout
+  socket.on('loginAccount', async (payload, cb) => {
+    try {
+      const saved = await loginMicrosoftAccount(payload || {});
+      if (typeof cb === 'function') cb({ ok: true, account: saved });
+    } catch (err) {
+      if (typeof cb === 'function') cb({ ok: false, error: err.message });
+      socket.emit('botError', { message: `Login failed: ${err.message}` });
+    }
+  });
+
+  socket.on('logoutAccount', ({ id, label, edition } = {}, cb) => {
+    const target = appConfig.accounts.find((a) => a.id === id) || { label, edition };
+    if (target?.label) {
+      clearAccountCache(target.label, target.edition || 'java');
+    }
+    appConfig.accounts = appConfig.accounts.filter((a) => a.id !== id);
+    saveConfig();
+    broadcastConfig();
+    if (typeof cb === 'function') cb({ ok: true });
   });
 
   // Server CRUD
@@ -343,7 +562,7 @@ io.on('connection', (socket) => {
     if (typeof cb === 'function') cb({ ok: true });
   });
 
-  // AFK settings
+  // AFK settings (applies to ALL simultaneous running sessions)
   socket.on('updateAfk', (patch, cb) => {
     if (!patch || typeof patch !== 'object') return;
     const next = { ...appConfig.afk };
@@ -367,100 +586,132 @@ io.on('connection', (socket) => {
 
     appConfig.afk = next;
     saveConfig();
-    if (activeAdapter) {
-      activeAdapter.updateAfkConfig(appConfig.afk);
+    for (const rec of sessions.values()) {
+      rec.adapter.updateAfkConfig(appConfig.afk);
     }
     broadcastConfig();
     if (typeof cb === 'function') cb({ ok: true, afk: appConfig.afk });
   });
 
-  // Session lifecycle
+  // Simultaneous Session Lifecycle
   socket.on('connectServer', (payload, cb) => {
     try {
       let target = payload;
       if (typeof payload === 'string') {
         target = appConfig.servers.find((s) => s.id === payload);
         if (!target) throw new Error('Saved server not found.');
+      } else if (payload && payload.serverId) {
+        const base = appConfig.servers.find((s) => s.id === payload.serverId);
+        if (!base) throw new Error('Saved server not found.');
+        target = { ...base, accountLabel: payload.accountLabel || base.accountLabel };
       }
-      startSession(target);
-      if (typeof cb === 'function') cb({ ok: true });
+      const rec = startSession(target);
+      if (typeof cb === 'function') cb({ ok: true, sessionId: rec.id });
     } catch (err) {
       if (typeof cb === 'function') cb({ ok: false, error: err.message });
       socket.emit('botError', { message: err.message });
     }
   });
 
+  socket.on('selectSession', (sessionId, cb) => {
+    if (sessions.has(sessionId)) {
+      activeSessionId = sessionId;
+      broadcastSessions();
+      emitFullSelectedState(io);
+      if (typeof cb === 'function') cb({ ok: true });
+    } else if (typeof cb === 'function') {
+      cb({ ok: false, error: 'Session not found' });
+    }
+  });
+
+  socket.on('disconnectSession', (sessionId) => {
+    if (sessionId) {
+      stopSessionById(sessionId, 'Disconnected by user');
+    } else if (activeSessionId) {
+      stopSessionById(activeSessionId, 'Disconnected by user');
+    }
+  });
+
   socket.on('disconnectServer', () => {
-    stopActiveSession('Disconnected by user');
+    if (activeSessionId) {
+      stopSessionById(activeSessionId, 'Disconnected by user');
+    }
+  });
+
+  socket.on('disconnectAllSessions', () => {
+    stopAllSessions('Disconnected all accounts');
   });
 
   socket.on('refreshMsa', (_payload, cb) => {
-    if (!lastServerConfig) {
-      if (typeof cb === 'function') cb({ ok: false, error: 'Select a server to connect first.' });
+    const s = getActiveSession();
+    if (!s) {
+      if (typeof cb === 'function') cb({ ok: false, error: 'Select a server or click Login Account first.' });
       return;
     }
     try {
-      startSession(lastServerConfig);
+      clearAccountCache(s.serverCfg.accountLabel, s.serverCfg.edition);
+      startSession(s.serverCfg);
       if (typeof cb === 'function') cb({ ok: true });
     } catch (err) {
       if (typeof cb === 'function') cb({ ok: false, error: err.message });
     }
   });
 
-  // Chat
+  // Chat & Controls route to currently selected live account
   socket.on('sendChat', (message, cb) => {
-    if (!activeAdapter) {
+    const s = getActiveSession();
+    if (!s) {
       if (typeof cb === 'function') cb({ ok: false, error: 'Not connected to any server' });
       return;
     }
-    const ok = activeAdapter.sendChat(String(message || ''));
+    const ok = s.adapter.sendChat(String(message || ''));
     if (typeof cb === 'function') cb({ ok });
   });
 
-  // Controls
   socket.on('control', ({ control, state } = {}) => {
-    if (activeAdapter) activeAdapter.setControl(control, state);
+    getActiveSession()?.adapter.setControl(control, state);
   });
 
   socket.on('turn', ({ deltaYaw, deltaPitch } = {}) => {
-    if (activeAdapter) activeAdapter.turn(deltaYaw, deltaPitch);
+    getActiveSession()?.adapter.turn(deltaYaw, deltaPitch);
   });
 
   socket.on('action', ({ type } = {}) => {
-    if (activeAdapter) activeAdapter.action(type);
+    getActiveSession()?.adapter.action(type);
   });
 
   socket.on('selectHotbar', ({ slot } = {}) => {
-    if (activeAdapter) activeAdapter.selectHotbar(slot);
+    getActiveSession()?.adapter.selectHotbar(slot);
   });
 
   socket.on('clickWindowSlot', ({ slot, button, mode } = {}) => {
-    if (activeAdapter) activeAdapter.clickWindowSlot(slot, button, mode);
+    getActiveSession()?.adapter.clickWindowSlot(slot, button, mode);
   });
 
   socket.on('closeWindow', () => {
-    if (activeAdapter) activeAdapter.closeWindow();
+    getActiveSession()?.adapter.closeWindow();
   });
 
   socket.on('walkTo', ({ x, z } = {}) => {
-    if (activeAdapter) activeAdapter.walkTo(x, z);
+    getActiveSession()?.adapter.walkTo(x, z);
   });
 
   socket.on('stopWalk', () => {
-    if (activeAdapter) activeAdapter.stopWalk();
+    getActiveSession()?.adapter.stopWalk();
   });
 
   socket.on('setMapPaused', (paused) => {
-    sessionState.mapPaused = Boolean(paused);
-    if (activeAdapter) activeAdapter.setMapPaused(sessionState.mapPaused);
-    io.emit('mapPaused', sessionState.mapPaused);
+    const s = getActiveSession();
+    if (!s) return;
+    s.mapPaused = Boolean(paused);
+    s.adapter.setMapPaused(s.mapPaused);
+    io.emit('mapPaused', s.mapPaused);
   });
 });
 
-// Clean shutdown handlers
 function shutdown(signal) {
   console.log(`\n[server] Received ${signal}, shutting down cleanly...`);
-  stopActiveSession('Server shutting down');
+  stopAllSessions('Server shutting down');
   server.close(() => {
     process.exit(0);
   });
@@ -482,6 +733,5 @@ process.on('uncaughtException', (err) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`[VeltLauncher] Listening on http://${HOST}:${PORT}`);
-  console.log(`[VeltLauncher] Auth cache directory: ${AUTH_CACHE_DIR}`);
-  console.log(`[VeltLauncher] Config file: ${CONFIG_PATH}`);
+  console.log(`[VeltLauncher] Multi-Account Engine Ready · Auth cache: ${AUTH_CACHE_DIR}`);
 });

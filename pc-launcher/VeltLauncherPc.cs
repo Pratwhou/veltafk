@@ -14,7 +14,7 @@ namespace VeltLauncherPc
 {
     internal static class Program
     {
-        private const string AppVersion = "1.5.1";
+        private const string AppVersion = "1.5.2";
         private const string NodeVersion = "v22.14.0";
         private const string NodeZipUrl = "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip";
         private const int ServerPort = 3000;

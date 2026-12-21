@@ -8,7 +8,7 @@ coroutines = "1.10.2"
 serializationJson = "1.8.1"
 okhttp = "4.12.0"
 mcprotocollib = "1.21.11-1"
-bedrockProtocol = "1.26.60-R2"
+bedrockProtocol = "3.0.0.Beta15-20261214.154523-9"
 minecraftAuth = "5.0.2"
 playServicesAds = "23.6.0"
 desugarJdkLibs = "2.1.5"
@@ -31,7 +31,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 mcprotocollib = { module = "org.geysermc.mcprotocollib:protocol", version.ref = "mcprotocollib" }
-bedrock-connection = { module = "org.allaymc.protocol:bedrock-connection", version.ref = "bedrockProtocol" }
+bedrock-connection = { module = "org.cloudburstmc.protocol:bedrock-connection", version.ref = "bedrockProtocol" }
 minecraft-auth = { module = "net.raphimc:MinecraftAuth", version.ref = "minecraftAuth" }
 play-services-ads = { module = "com.google.android.gms:play-services-ads", version.ref = "playServicesAds" }
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }

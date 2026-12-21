@@ -34,10 +34,11 @@ import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption
 import org.cloudburstmc.protocol.bedrock.BedrockClientSession
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec
 import org.cloudburstmc.protocol.bedrock.codec.v1001.Bedrock_v1001
-import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168
+import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168_hotfix4
 import org.cloudburstmc.protocol.bedrock.codec.v2169.Bedrock_v2169
 import org.cloudburstmc.protocol.bedrock.codec.v2193.Bedrock_v2193
 import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259
 import org.cloudburstmc.protocol.bedrock.data.auth.AuthType
 import org.cloudburstmc.protocol.bedrock.data.auth.CertificateChainPayload
 import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData
@@ -61,7 +62,7 @@ import org.cloudburstmc.protocol.bedrock.packet.SetLocalPlayerAsInitializedPacke
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket
 import org.cloudburstmc.protocol.bedrock.packet.TextPacket
 import org.cloudburstmc.protocol.bedrock.util.EncryptionUtils
-import org.cloudburstmc.protocol.bedrock.packet.PacketSignal
+import org.cloudburstmc.protocol.common.PacketSignal
 import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
@@ -75,19 +76,20 @@ import kotlin.math.sin
 
 /**
  * Native Android Minecraft Bedrock Edition engine (RakNet UDP + Xbox Live MSA Auth).
- * Supports Bedrock 26.30 through 26.60 via AllayMC multi-version codecs with automatic
- * version fallback if a server requests a newer or older protocol within that range.
+ * Supports Bedrock 26.30 through 26.71 via CloudburstMC multi-version codecs (matching Geyser)
+ * with automatic version negotiation and stale auth cache recovery.
  */
 class BedrockClientEngine(
     private val context: Context,
     private val callbacks: EngineCallbacks
 ) {
     private val supportedCodecs: List<BedrockCodec> = listOf(
-        Bedrock_v2193.CODEC, // 1.26.50 (proto 2193) — native RakNet, right inside 26.40–26.71
-        Bedrock_v2225.CODEC, // 1.26.60 (proto 2225)
-        Bedrock_v2169.CODEC, // 1.26.45 (proto 2169)
-        Bedrock_v2168.CODEC, // 1.26.40 (proto 2168)
-        Bedrock_v1001.CODEC  // 1.26.30 (proto 1001)
+        Bedrock_v2193.CODEC,          // 1.26.50 (proto 2193) — native RakNet, squarely inside 26.40–26.71
+        Bedrock_v2259.CODEC,          // 1.26.70/26.71 (proto 2259) — latest Geyser codec
+        Bedrock_v2225.CODEC,          // 1.26.60 (proto 2225)
+        Bedrock_v2169.CODEC,          // 1.26.45 (proto 2169)
+        Bedrock_v2168_hotfix4.CODEC,  // 1.26.40–26.44 (proto 2168)
+        Bedrock_v1001.CODEC           // 1.26.30 (proto 1001)
     )
 
     @Volatile private var activeCodecIndex: Int = 0
@@ -160,9 +162,9 @@ class BedrockClientEngine(
         if (!isClientOld && !isServerOld && !isVersionHint) return false
 
         val preferredOrder = when {
-            isClientOld -> listOf(1, 0, 2, 3) // Try 26.60 first, then 26.50/26.45/26.40
-            isServerOld -> listOf(2, 3, 4, 0) // Step down toward 26.45/26.40/26.30
-            else -> listOf(1, 0, 2, 3, 4)
+            isClientOld -> listOf(1, 2, 0, 3, 4) // Bump up to 26.71 (v2259), then 26.60
+            isServerOld -> listOf(3, 4, 5, 0, 2) // Step down toward 26.45/26.40/26.30
+            else -> listOf(1, 2, 0, 3, 4, 5)
         }
         val nextIdx = preferredOrder.firstOrNull { it !in triedCodecIndices && it != activeCodecIndex } ?: return false
         activeCodecIndex = nextIdx
@@ -221,13 +223,28 @@ class BedrockClientEngine(
                         val jsonObj = JsonParser.parseString(authFile.readText()).asJsonObject
                         BedrockAuthManager.fromJson(httpClient, codec.minecraftVersion, jsonObj)
                     } catch (_: Throwable) {
+                        runCatching { authFile.delete() }
                         loginFreshBedrock(httpClient)
                     }
                 } else {
                     loginFreshBedrock(httpClient)
                 }
 
-                val chain = authManager.minecraftCertificateChain.upToDate
+                val chain = try {
+                    authManager.minecraftCertificateChain.upToDate
+                } catch (authErr: Throwable) {
+                    val m = authErr.message.orEmpty()
+                    if (!forceFreshAuth && (m.contains("401") || m.contains("UNAUTHORIZED", ignoreCase = true) || m.contains("invalid_grant", ignoreCase = true))) {
+                        log("AUTH", "Stale Bedrock token ($m) — clearing cache & starting fresh Xbox Live sign-in")
+                        runCatching { authFile.delete() }
+                        val freshMgr = loginFreshBedrock(httpClient)
+                        val freshChain = freshMgr.minecraftCertificateChain.upToDate
+                        runCatching { authFile.writeText(BedrockAuthManager.toJson(freshMgr).toString()) }
+                        freshChain
+                    } else {
+                        throw authErr
+                    }
+                }
                 runCatching { authFile.writeText(BedrockAuthManager.toJson(authManager).toString()) }
 
                 callbacks.onMsaCode(null)
@@ -451,8 +468,8 @@ class BedrockClientEngine(
                 return PacketSignal.HANDLED
             }
 
-            override fun onDisconnect(reason: String) {
-                handleDisconnected(reason.ifBlank { "Connection closed" })
+            override fun onDisconnect(reason: CharSequence) {
+                handleDisconnected(reason.toString().ifBlank { "Connection closed" })
             }
         }
     }
