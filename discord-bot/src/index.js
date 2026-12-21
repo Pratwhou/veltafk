@@ -473,7 +473,10 @@ client.on('interactionCreate', async (interaction) => {
         const amount = Number(interaction.fields.getTextInputValue('amount').trim()) || 1;
         const rawUnit = interaction.fields.getTextInputValue('unit').trim().toLowerCase();
         const unit = ['minutes', 'hours', 'days', 'years', 'lifetime'].includes(rawUnit) ? rawUnit : 'days';
-        const data = await licenseApi('POST', '/api/admin/keys', { note, amount, unit, lifetime: unit === 'lifetime' });
+        const rawAds = (interaction.fields.getTextInputValue('ad_free') || 'ad-free').trim().toLowerCase();
+        const adFree = !['ads', 'with-ads', 'with ads', 'no', 'false'].includes(rawAds);
+        const adsLabel = adFree ? 'Ad-Free Pro' : 'Standard (With Ads)';
+        const data = await licenseApi('POST', '/api/admin/keys', { note, amount, unit, lifetime: unit === 'lifetime', adFree });
         const rec = data.key;
 
         // Auto-DM the generated key to the recipient's Discord account if matched
@@ -508,7 +511,10 @@ client.on('interactionCreate', async (interaction) => {
                     '• Open **VeltLauncher**, paste your key, and tap **Activate VeltLauncher**.\n' +
                     '• *Note: Your key locks to 1 device on first activation.*'
                 )
-                .addFields({ name: 'Plan Duration', value: rec.durationLabel, inline: true })
+                .addFields(
+                  { name: 'Plan Duration', value: rec.durationLabel, inline: true },
+                  { name: 'Tier', value: adsLabel, inline: true }
+                )
                 .setFooter({ text: 'VeltLauncher · Official Access Key' })
                 .setTimestamp();
               await targetMember.user.send({ content: rec.key, embeds: [buyerEmbed] });
@@ -526,6 +532,7 @@ client.on('interactionCreate', async (interaction) => {
           .setTitle('🔑 New VeltLauncher Access Key Generated')
           .addFields(
             { name: 'Duration', value: rec.durationLabel, inline: true },
+            { name: 'Ads Mode', value: adsLabel, inline: true },
             { name: 'Buyer / Note', value: rec.note || '—', inline: true },
             { name: 'Auto-DM Delivery', value: dmStatus }
           )
@@ -686,6 +693,9 @@ client.on('interactionCreate', async (interaction) => {
             ),
             new ActionRowBuilder().addComponents(
               new TextInputBuilder().setCustomId('unit').setLabel('Unit (minutes/hours/days/years/lifetime)').setStyle(TextInputStyle.Short).setValue('days').setRequired(true)
+            ),
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('ad_free').setLabel('Ads Mode (ad-free or with-ads)').setStyle(TextInputStyle.Short).setValue('ad-free').setRequired(true)
             )
           );
           await interaction.showModal(modal);
@@ -702,6 +712,9 @@ client.on('interactionCreate', async (interaction) => {
             ),
             new ActionRowBuilder().addComponents(
               new TextInputBuilder().setCustomId('unit').setLabel('Unit (minutes/hours/days/years/lifetime)').setStyle(TextInputStyle.Short).setValue('days').setRequired(true)
+            ),
+            new ActionRowBuilder().addComponents(
+              new TextInputBuilder().setCustomId('ad_free').setLabel('Ads Mode (ad-free or with-ads)').setStyle(TextInputStyle.Short).setValue('ad-free').setRequired(true)
             )
           );
           await interaction.showModal(modal);

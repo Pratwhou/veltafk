@@ -224,6 +224,7 @@ object PocketCraftController {
                         key = res.key,
                         serverUrl = cleanUrl,
                         lifetime = res.lifetime,
+                        adFree = res.adFree,
                         expiresAtMs = res.expiresAtMs,
                         durationLabel = res.durationLabel
                     )
@@ -236,6 +237,7 @@ object PocketCraftController {
                             key = res.key,
                             serverUrl = cleanUrl,
                             lifetime = res.lifetime,
+                            adFree = res.adFree,
                             expiresAtMs = res.expiresAtMs,
                             durationLabel = res.durationLabel,
                             checking = false,
@@ -301,6 +303,7 @@ object PocketCraftController {
                         it.copy(
                             license = it.license.copy(
                                 lifetime = res.lifetime,
+                                adFree = res.adFree,
                                 expiresAtMs = res.expiresAtMs,
                                 durationLabel = res.durationLabel
                             )

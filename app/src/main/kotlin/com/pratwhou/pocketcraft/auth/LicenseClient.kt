@@ -20,6 +20,7 @@ data class LicenseCheckResult(
     val valid: Boolean,
     val key: String = "",
     val lifetime: Boolean = false,
+    val adFree: Boolean = true,
     val expiresAtMs: Long? = null,
     val durationLabel: String? = null,
     val reason: String? = null,
@@ -99,6 +100,7 @@ class LicenseClient(private val context: Context) {
                         valid = true,
                         key = key,
                         lifetime = obj?.get("lifetime")?.jsonPrimitive?.booleanOrNull == true,
+                        adFree = obj?.get("adFree")?.jsonPrimitive?.booleanOrNull ?: true,
                         expiresAtMs = obj?.get("expiresAt")?.jsonPrimitive?.longOrNull,
                         durationLabel = obj?.get("durationLabel")?.jsonPrimitive?.content
                     )

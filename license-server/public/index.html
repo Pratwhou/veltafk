@@ -183,6 +183,13 @@
             <option value="lifetime">Lifetime (Forever)</option>
           </select>
         </div>
+        <div class="field" style="width:140px;">
+          <label>Ads Control</label>
+          <select id="new-adfree">
+            <option value="true" selected>Ad-Free Pro</option>
+            <option value="false">With Ads</option>
+          </select>
+        </div>
         <button id="btn-create" class="btn">Generate Key</button>
       </div>
       <div id="created-banner" class="banner hidden">
@@ -314,14 +321,18 @@
             const userCol = k.mcUsername
               ? `<div><strong>${k.mcUsername}</strong> <span class="sub">(${k.platform || 'app'})</span></div><div class="sub mono">${k.serverHost || k.connectionState || 'Idle'}</div>`
               : `<span class="sub">${k.deviceId ? 'Bound · ' + k.deviceId.slice(0, 8) : 'Not used yet'}</span>`;
+            const adsBadge = k.adFree !== false
+              ? '<span class="badge b-online" style="margin-left:4px;">AD-FREE</span>'
+              : '<span class="badge b-expired" style="margin-left:4px;">WITH ADS</span>';
             return `<tr>
               <td class="mono" style="font-weight:600;cursor:pointer;" onclick="copyText('${k.key}')" title="Click to copy">${k.key}</td>
-              <td>${badge}</td>
+              <td>${badge}${adsBadge}</td>
               <td>${k.note || '<span class="sub">—</span>'}</td>
               <td>${userCol}</td>
               <td class="mono" style="font-size:12px;">${fmtRemaining(k)}</td>
               <td>
                 <div class="actions">
+                  <button class="btn-ghost" onclick="toggleAds('${k.key}', ${k.adFree === false})">${k.adFree !== false ? 'Enable Ads' : 'Make Ad-Free'}</button>
                   <button class="btn-ghost" onclick="openMod('${k.key}')">Edit Time</button>
                   <button class="btn-ghost" onclick="resetDevice('${k.key}')">Reset Device</button>
                   <button class="${k.revoked ? 'btn-ghost' : 'btn-danger'}" onclick="toggleRevoke('${k.key}', ${!k.revoked})">${k.revoked ? 'Unrevoke' : 'Revoke'}</button>
@@ -338,6 +349,10 @@
       editingKey = key;
       $('mod-key-label').textContent = key;
       $('mod-modal').classList.remove('hidden');
+    };
+    window.toggleAds = async (key, adFree) => {
+      await api('PATCH', `/api/admin/keys/${key}`, { adFree });
+      loadKeys();
     };
     window.resetDevice = async (key) => {
       await api('PATCH', `/api/admin/keys/${key}`, { resetDevice: true });
@@ -390,7 +405,8 @@
       const unit = $('new-unit').value;
       const amount = Number($('new-amount').value || 1);
       const note = $('new-note').value.trim();
-      const res = await api('POST', '/api/admin/keys', { note, unit, amount, lifetime: unit === 'lifetime' });
+      const adFree = $('new-adfree').value !== 'false';
+      const res = await api('POST', '/api/admin/keys', { note, unit, amount, lifetime: unit === 'lifetime', adFree });
       if (res.key?.key) {
         $('created-key').textContent = res.key.key;
         $('created-banner').classList.remove('hidden');

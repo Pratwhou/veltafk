@@ -122,6 +122,7 @@ import com.pratwhou.pocketcraft.ui.theme.InkSecondary
 import com.pratwhou.pocketcraft.ui.theme.JavaBlue
 import com.pratwhou.pocketcraft.ui.theme.JavaBlueBg
 import com.pratwhou.pocketcraft.ui.theme.SignalOnline
+import com.pratwhou.pocketcraft.ui.theme.SignalOnlineBg
 import com.pratwhou.pocketcraft.ui.theme.Surface1
 import com.pratwhou.pocketcraft.ui.theme.Surface2
 import com.pratwhou.pocketcraft.ui.theme.Surface3
@@ -176,7 +177,7 @@ fun PocketCraftApp() {
                     }
                 }
 
-                if (state.freeMode && !state.license.licensed) {
+                if (!state.license.licensed || !state.license.adFree) {
                     AdMobBannerBar(onRemoveAds = { PocketCraftController.openUpgradeScreen() })
                 }
 
@@ -1672,15 +1673,16 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.SemiBold
                         )
+                        val tierTag = if (state.license.adFree) "Ad-Free" else "With Ads"
                         val expiryText = when {
-                            state.license.lifetime -> "Lifetime Ad-Free Pro"
+                            state.license.lifetime -> "Lifetime · $tierTag"
                             state.license.expiresAtMs != null -> {
                                 val remMin = ((state.license.expiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
-                                if (remMin < 60) "${remMin}m remaining · Ad-Free"
-                                else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining · Ad-Free"
-                                else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining · Ad-Free"
+                                if (remMin < 60) "${remMin}m remaining · $tierTag"
+                                else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining · $tierTag"
+                                else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining · $tierTag"
                             }
-                            else -> state.license.durationLabel ?: "Ad-Free Pro"
+                            else -> "${state.license.durationLabel ?: "Active"} · $tierTag"
                         }
                         Text(expiryText, color = SignalOnline, fontSize = 11.5.sp)
                     }

@@ -67,7 +67,7 @@ function formatKeyForAdmin(rec) {
     : rec.activatedAt
     ? 'active'
     : 'unused';
-  return { ...rec, online, status };
+  return { ...rec, adFree: rec.adFree !== false, online, status };
 }
 
 const app = express();
@@ -145,6 +145,7 @@ app.post('/api/activate', (req, res) => {
     valid: true,
     key: rec.key,
     lifetime: Boolean(rec.lifetime),
+    adFree: rec.adFree !== false,
     expiresAt: rec.expiresAt || null,
     durationLabel: rec.durationLabel,
     note: rec.note || ''
@@ -177,6 +178,7 @@ app.post('/api/heartbeat', (req, res) => {
   return res.json({
     valid: true,
     lifetime: Boolean(rec.lifetime),
+    adFree: rec.adFree !== false,
     expiresAt: rec.expiresAt || null,
     durationLabel: rec.durationLabel
   });
@@ -202,6 +204,7 @@ app.post('/api/admin/keys', requireAdmin, (req, res) => {
   const unit = String(req.body?.unit || 'days').trim();
   const amount = Number(req.body?.amount || 1);
   const lifetime = unit === 'lifetime' || Boolean(req.body?.lifetime);
+  const adFree = req.body?.adFree !== false;
   const durationMs = lifetime ? null : durationToMs(amount, unit);
   const durationLabel = lifetime ? 'Lifetime' : `${amount} ${unit}`;
 
@@ -209,6 +212,7 @@ app.post('/api/admin/keys', requireAdmin, (req, res) => {
     key: generateKeyCode(),
     note,
     lifetime,
+    adFree,
     durationMs,
     durationLabel,
     createdAt: Date.now(),
@@ -235,6 +239,7 @@ app.patch('/api/admin/keys/:key', requireAdmin, (req, res) => {
   if (!rec) return res.status(404).json({ error: 'Key not found' });
 
   if (typeof req.body?.revoked === 'boolean') rec.revoked = req.body.revoked;
+  if (typeof req.body?.adFree === 'boolean') rec.adFree = req.body.adFree;
   if (typeof req.body?.note === 'string') rec.note = req.body.note.trim();
   if (req.body?.resetDevice === true) rec.deviceId = null;
 

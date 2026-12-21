@@ -143,6 +143,7 @@ data class SavedLicense(
     val key: String = "",
     val serverUrl: String = "https://veltafk-license.onrender.com",
     val lifetime: Boolean = false,
+    val adFree: Boolean = true,
     val expiresAtMs: Long? = null,
     val durationLabel: String? = null
 )
@@ -152,6 +153,7 @@ data class LicenseUiState(
     val key: String = "",
     val serverUrl: String = "https://veltafk-license.onrender.com",
     val lifetime: Boolean = false,
+    val adFree: Boolean = true,
     val expiresAtMs: Long? = null,
     val durationLabel: String? = null,
     val checking: Boolean = false,
