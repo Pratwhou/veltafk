@@ -263,10 +263,6 @@ object PocketCraftController {
         }
     }
 
-    fun enterFreeMode() {
-        _uiState.update { it.copy(freeMode = true, license = it.license.copy(error = null)) }
-    }
-
     fun openUpgradeScreen() {
         _uiState.update { it.copy(freeMode = false) }
     }
@@ -330,8 +326,8 @@ object PocketCraftController {
 
     fun connect(server: ServerEntry, forceFreshAuth: Boolean = false) {
         if (appContext == null) return
-        if (!_uiState.value.license.licensed && !_uiState.value.freeMode) {
-            _uiState.update { it.copy(lastError = "Activate a valid VeltLauncher key or continue in Free Mode.") }
+        if (!_uiState.value.license.licensed) {
+            _uiState.update { it.copy(lastError = "Activate a valid VeltLauncher key to connect.") }
             return
         }
         val cachedUser = store?.loadAuthToken(server.accountLabel)?.username

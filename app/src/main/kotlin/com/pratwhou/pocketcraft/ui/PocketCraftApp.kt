@@ -141,6 +141,7 @@ private enum class NavTab(val label: String, val icon: ImageVector) {
 
 @Composable
 fun PocketCraftApp() {
+    val context = LocalContext.current
     val state by PocketCraftController.uiState.collectAsState()
     var activeTab by remember { mutableStateOf(NavTab.CONNECT) }
     var showAddMacro by remember { mutableStateOf(false) }
@@ -154,7 +155,7 @@ fun PocketCraftApp() {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (!state.license.licensed && !state.freeMode) {
+        if (!state.license.licensed) {
             LicenseActivationScreen(state = state)
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -177,8 +178,15 @@ fun PocketCraftApp() {
                     }
                 }
 
-                if (!state.license.licensed || !state.license.adFree) {
-                    AdMobBannerBar(onRemoveAds = { PocketCraftController.openUpgradeScreen() })
+                if (!state.license.adFree) {
+                    AdMobBannerBar(onRemoveAds = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(VeltAdIds.DISCORD_INVITE_URL))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    })
                 }
 
                 BottomNavBar(
@@ -1844,23 +1852,9 @@ private fun LicenseActivationScreen(state: PocketCraftUiState) {
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "Buy Ad-Free Version (Join Discord)",
+                        text = "Get an Access Key (Join Discord)",
                         color = WarmAmber,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
-                    )
-                }
-
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    onClick = { PocketCraftController.enterFreeMode() },
-                    border = BorderStroke(1.dp, HairlineStrong),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = "Continue Free (With Ads)",
-                        color = InkSecondary,
-                        fontWeight = FontWeight.Medium,
                         fontSize = 13.sp
                     )
                 }
