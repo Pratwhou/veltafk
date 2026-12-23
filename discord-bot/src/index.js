@@ -1503,19 +1503,80 @@ VeltLauncher Knowledge Base (use when asked about VeltLauncher):
 - Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers. Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
 - Server Channels: Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules.`;
 
-async function answerSupportQuestion(question, _isOwner = false) {
+const groqModelCooldowns = new Map();
+const qaHistory = new Map();
+const QA_HISTORY_MAX_MSGS = 12;
+const QA_HISTORY_TTL_MS = 30 * 60 * 1000;
+
+function getQaHistory(historyKey) {
+  if (!historyKey) return [];
+  const entry = qaHistory.get(historyKey);
+  if (!entry || Date.now() - entry.updatedAt > QA_HISTORY_TTL_MS) {
+    qaHistory.delete(historyKey);
+    return [];
+  }
+  return entry.messages;
+}
+
+function appendQaHistory(historyKey, userText, assistantText) {
+  if (!historyKey) return;
+  const prev = getQaHistory(historyKey);
+  const next = [
+    ...prev,
+    { role: 'user', content: String(userText).slice(0, 1500) },
+    { role: 'assistant', content: String(assistantText).slice(0, 2000) }
+  ].slice(-QA_HISTORY_MAX_MSGS);
+  qaHistory.set(historyKey, { updatedAt: Date.now(), messages: next });
+}
+
+function splitDiscordText(text, maxLen = 3900) {
+  const str = String(text || '').trim();
+  if (str.length <= maxLen) return [str];
+  const chunks = [];
+  let remaining = str;
+  while (remaining.length > maxLen) {
+    let cut = remaining.lastIndexOf('\n', maxLen);
+    if (cut < Math.floor(maxLen * 0.5)) cut = remaining.lastIndexOf(' ', maxLen);
+    if (cut < Math.floor(maxLen * 0.5)) cut = maxLen;
+    chunks.push(remaining.slice(0, cut).trim());
+    remaining = remaining.slice(cut).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+async function answerSupportQuestion(question, _isOwner = false, historyKey = null) {
   const systemPrompt = VELTAFK_OPEN_SYSTEM_PROMPT;
+  const history = getQaHistory(historyKey);
+  const chatMessages = [
+    { role: 'system', content: systemPrompt },
+    ...history,
+    { role: 'user', content: question }
+  ];
+
   // 1. Groq (https://console.groq.com) — GROQ_API_KEY
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
     const models = [
-      process.env.GROQ_MODEL,
-      'llama-3.3-70b-versatile',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'llama-3.1-8b-instant'
-    ].filter(Boolean);
-    for (const model of models) {
+      ...new Set(
+        [
+          process.env.GROQ_MODEL?.trim(),
+          'llama-3.3-70b-versatile',
+          'meta-llama/llama-4-scout-17b-16e-instruct',
+          'qwen/qwen3-32b',
+          'openai/gpt-oss-120b',
+          'openai/gpt-oss-20b',
+          'llama-3.1-8b-instant'
+        ].filter(Boolean)
+      )
+    ];
+    const now = Date.now();
+    // Try non-cooled-down models first, then any remaining models as last resort
+    const orderedModels = [
+      ...models.filter((m) => (groqModelCooldowns.get(m) || 0) <= now),
+      ...models.filter((m) => (groqModelCooldowns.get(m) || 0) > now)
+    ];
+    for (const model of orderedModels) {
       try {
         const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
@@ -1523,25 +1584,31 @@ async function answerSupportQuestion(question, _isOwner = false) {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${groqKey}`
           },
+          signal: AbortSignal.timeout(15000),
           body: JSON.stringify({
             model,
             temperature: 0.6,
-            max_tokens: 2048,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: question }
-            ]
+            max_tokens: 4096,
+            messages: chatMessages
           })
         });
         if (res.ok) {
+          groqModelCooldowns.delete(model);
           const data = await res.json();
           const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return text.slice(0, 3900);
+          if (text) {
+            appendQaHistory(historyKey, question, text);
+            return text;
+          }
         } else {
+          if (res.status === 429) {
+            const retrySec = Number(res.headers.get('retry-after')) || 60;
+            groqModelCooldowns.set(model, Date.now() + Math.min(Math.max(retrySec, 15), 300) * 1000);
+          }
           console.error('[SupportQA] Groq', model, 'status:', res.status);
         }
       } catch (e) {
-        console.error('[SupportQA] Groq error:', e.message);
+        console.error('[SupportQA] Groq error:', model, e.message);
       }
     }
   }
@@ -1725,12 +1792,24 @@ client.on('messageCreate', async (message) => {
   try {
     await message.channel.sendTyping();
     const isOwner = Boolean(OWNER_ID && message.author.id === OWNER_ID);
-    const reply = await answerSupportQuestion(content, isOwner);
-    const embed = new EmbedBuilder()
-      .setColor(0xe5a00d)
-      .setDescription(reply)
-      .setFooter({ text: 'VeltLauncher Support Assistant' });
-    await message.reply({ embeds: [embed] });
+    const historyKey = `${message.channel.id}:${message.author.id}`;
+    const reply = await answerSupportQuestion(content, isOwner, historyKey);
+    const chunks = splitDiscordText(reply, 3900);
+    for (let i = 0; i < chunks.length; i++) {
+      const embed = new EmbedBuilder()
+        .setColor(0xe5a00d)
+        .setDescription(chunks[i])
+        .setFooter({
+          text: chunks.length > 1
+            ? `VeltLauncher AI Assistant · Part ${i + 1}/${chunks.length}`
+            : 'VeltLauncher AI Assistant'
+        });
+      if (i === 0) {
+        await message.reply({ embeds: [embed] });
+      } else {
+        await message.channel.send({ embeds: [embed] });
+      }
+    }
   } catch (err) {
     console.error('[SupportQA] Error:', err.message);
   }
