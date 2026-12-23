@@ -1491,19 +1491,30 @@ Knowledge Base:
 - Strict rule: If the user asks anything completely unrelated to VeltLauncher or this Discord server (e.g. sports, politics, random trivia), reply with ONLY this exact sentence:
 Kindly ask questions regarding this server.`;
 
-const VELTAFK_OPEN_SYSTEM_PROMPT = `You are the official VeltLauncher AI Assistant inside the VeltLauncher Discord server.
-Answer ANY question freely, accurately, and concisely—whether it is about VeltLauncher, this Discord server, Minecraft, coding, sports, or general knowledge.
-VeltLauncher Knowledge Base:
-- Product: VeltLauncher — ultra-lightweight Minecraft AFK & Chat client (Android APK v1.5.0 with Free Mode + Ad-Free Pro, Java 1.21.11 + Native Bedrock + Live Player List + Block Minimap + Named Inventory + PC edition).
-- Pricing (USD): Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
-- Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules, Owner is PRAT.`;
+const VELTAFK_OPEN_SYSTEM_PROMPT = `You are the **VeltLauncher AI Assistant**, the official custom AI inside the VeltLauncher Discord server (owned by PRAT).
+Identity & Style Rules:
+- Always identify strictly as the **VeltLauncher AI Assistant**. NEVER claim to be GPT-4, ChatGPT, OpenAI, or on "OpenAI's free tier".
+- Be direct, helpful, creative, and thorough on ANY topic the user asks about — coding, scripts, debugging, writing, Minecraft, gaming, math, brainstorming, general questions, or VeltLauncher support.
+- Do not restrict topics to only VeltLauncher and do not unnecessarily refuse normal requests or add preachy disclaimers. Give complete, actionable answers.
+
+VeltLauncher Knowledge Base (use when asked about VeltLauncher):
+- Product: VeltLauncher — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows standalone .exe / macOS / Linux).
+- Features: Java 1.21.11 + Bedrock support, Live Player List, Full-Color Block Minimap, Named Inventory, Chat, and Simultaneous Multi-Account runner on PC. Official Microsoft accounts only (no cracked/offline mode).
+- Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers. Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
+- Server Channels: Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules.`;
 
 async function answerSupportQuestion(question, _isOwner = false) {
   const systemPrompt = VELTAFK_OPEN_SYSTEM_PROMPT;
   // 1. Groq (https://console.groq.com) — GROQ_API_KEY
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
-    const models = [process.env.GROQ_MODEL, 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'].filter(Boolean);
+    const models = [
+      process.env.GROQ_MODEL,
+      'llama-3.3-70b-versatile',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'llama-3.1-8b-instant'
+    ].filter(Boolean);
     for (const model of models) {
       try {
         const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -1514,8 +1525,8 @@ async function answerSupportQuestion(question, _isOwner = false) {
           },
           body: JSON.stringify({
             model,
-            temperature: 0.4,
-            max_tokens: 450,
+            temperature: 0.6,
+            max_tokens: 2048,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: question }
@@ -1525,7 +1536,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
         if (res.ok) {
           const data = await res.json();
           const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return text.slice(0, 1900);
+          if (text) return text.slice(0, 3900);
         } else {
           console.error('[SupportQA] Groq', model, 'status:', res.status);
         }
@@ -1548,7 +1559,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
         body: JSON.stringify({
           model: process.env.XAI_MODEL || 'grok-2-latest',
           temperature: 0.3,
-          max_tokens: 450,
+          max_tokens: 2048,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: question }
@@ -1558,7 +1569,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
       if (res.ok) {
         const data = await res.json();
         const text = data?.choices?.[0]?.message?.content?.trim();
-        if (text) return text.slice(0, 1900);
+        if (text) return text.slice(0, 3900);
       }
     } catch (e) {
       console.error('[SupportQA] xAI Grok error:', e.message);
@@ -1583,7 +1594,7 @@ async function answerSupportQuestion(question, _isOwner = false) {
       if (res.ok) {
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) return text.slice(0, 1900);
+        if (text) return text.slice(0, 3900);
       }
     } catch (e) {
       console.error('[SupportQA] Gemini error:', e.message);
