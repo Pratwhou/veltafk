@@ -10,6 +10,13 @@ import {
   splitDiscordChunks,
   stripThinkingTags
 } from '../src/githubOwnerCore.js';
+import {
+  callLlmWithFallback,
+  formatDiagnostics,
+  getProviderStatusSummary,
+  normalizeGeminiContents,
+  resetLlmState
+} from '../src/llmClient.js';
 
 describe('isStrictOwner', () => {
   it('allows only exact matching OWNER_ID', () => {
@@ -134,5 +141,164 @@ describe('runPrHeuristics', () => {
     assert.ok(res.critical.some((c) => c.includes('CI/workflow')));
     assert.ok(res.critical.some((c) => c.includes('secret')));
     assert.ok(res.critical.some((c) => c.includes('Failing CI')));
+  });
+});
+
+function mockResponse(status, body, headers = {}) {
+  const headerMap = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (k) => headerMap.get(String(k).toLowerCase()) ?? null },
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+    json: async () => (typeof body === 'string' ? JSON.parse(body) : body)
+  };
+}
+
+describe('llmClient helpers & fallback', () => {
+  it('merges consecutive same-role messages and extracts systemInstruction for Gemini', () => {
+    const out = normalizeGeminiContents([
+      { role: 'system', content: 'sys1' },
+      { role: 'system', content: 'sys2' },
+      { role: 'user', content: 'hello' },
+      { role: 'user', content: 'follow-up' },
+      { role: 'assistant', content: 'part1' },
+      { role: 'assistant', content: '   ' },
+      { role: 'assistant', content: 'part2' },
+      { role: 'user', content: 'tool result' }
+    ]);
+    assert.deepEqual(out.systemInstruction, { parts: [{ text: 'sys1\n\nsys2' }] });
+    assert.deepEqual(out.contents, [
+      { role: 'user', parts: [{ text: 'hello\n\nfollow-up' }] },
+      { role: 'model', parts: [{ text: 'part1\n\npart2' }] },
+      { role: 'user', parts: [{ text: 'tool result' }] }
+    ]);
+  });
+
+  it('summarizes provider status without leaking secret values', () => {
+    resetLlmState();
+    const secretGroq = 'gsk_supersecretvalue123456';
+    const summary = getProviderStatusSummary({
+      GROQ_API_KEY: secretGroq,
+      GITHUB_TOKEN: 'ghp_anothersecret1234567890'
+    });
+    assert.match(summary, /GROQ_API_KEY.*✅ set/);
+    assert.match(summary, /GEMINI_API_KEY.*❌ missing/);
+    assert.match(summary, /GITHUB_TOKEN.*✅ set/);
+    assert.ok(!summary.includes(secretGroq));
+    assert.ok(!summary.includes('ghp_anothersecret1234567890'));
+  });
+
+  it('rotates past Groq 429 cooldowns to the next model', async () => {
+    resetLlmState();
+    const calledModels = [];
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      calledModels.push(body.model);
+      if (calledModels.length === 1) {
+        return mockResponse(429, { error: { message: 'rate limit' } }, { 'retry-after': '120' });
+      }
+      return mockResponse(200, { choices: [{ message: { content: 'ok from backup' } }] });
+    };
+    const res = await callLlmWithFallback([{ role: 'user', content: 'hi' }], {
+      env: { GROQ_API_KEY: 'gsk_testkey_1234567890' },
+      fetchImpl
+    });
+    assert.equal(res.text, 'ok from backup');
+    assert.equal(res.provider, 'groq');
+    assert.equal(calledModels.length, 2);
+    assert.notEqual(calledModels[0], calledModels[1]);
+  });
+
+  it('retries Groq 400 max_tokens error using max_completion_tokens', async () => {
+    resetLlmState();
+    const payloads = [];
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      payloads.push(body);
+      if (body.max_tokens !== undefined) {
+        return mockResponse(400, { error: { message: 'Use max_completion_tokens instead of max_tokens' } });
+      }
+      return mockResponse(200, { choices: [{ message: { content: 'retried ok' } }] });
+    };
+    const res = await callLlmWithFallback([{ role: 'user', content: 'hi' }], {
+      env: { GROQ_API_KEY: 'gsk_testkey_1234567890', GROQ_MODEL: 'custom-model' },
+      fetchImpl
+    });
+    assert.equal(res.text, 'retried ok');
+    assert.equal(payloads.length, 2);
+    assert.equal(payloads[0].max_tokens, 2048);
+    assert.equal(payloads[1].max_completion_tokens, 2048);
+    assert.equal(payloads[1].max_tokens, undefined);
+  });
+
+  it('discovers active Groq chat models when hardcoded models return 404', async () => {
+    resetLlmState();
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      if (url.endsWith('/openai/v1/models')) {
+        calls.push('discover');
+        return mockResponse(200, {
+          data: [
+            { id: 'whisper-large-v3' },
+            { id: 'meta-llama/llama-guard-4-12b' },
+            { id: 'live-chat-model-99b' }
+          ]
+        });
+      }
+      const body = JSON.parse(init.body);
+      calls.push(body.model);
+      if (body.model === 'live-chat-model-99b') {
+        return mockResponse(200, { choices: [{ message: { content: 'discovered works' } }] });
+      }
+      return mockResponse(404, { error: { message: 'model not found' } });
+    };
+    const res = await callLlmWithFallback([{ role: 'user', content: 'hi' }], {
+      env: { GROQ_API_KEY: 'gsk_testkey_1234567890' },
+      fetchImpl
+    });
+    assert.equal(res.text, 'discovered works');
+    assert.equal(res.model, 'live-chat-model-99b');
+    assert.ok(calls.includes('discover'));
+  });
+
+  it('fast-fails Groq 401 and falls back to Gemini cleanly', async () => {
+    resetLlmState();
+    const groqCalls = [];
+    const fetchImpl = async (url, init) => {
+      if (url.includes('api.groq.com')) {
+        groqCalls.push(JSON.parse(init.body).model);
+        return mockResponse(401, { error: { message: 'Invalid API Key' } });
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return mockResponse(200, {
+          candidates: [{ content: { parts: [{ text: 'hello from gemini' }] } }]
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const res = await callLlmWithFallback([{ role: 'user', content: 'ping' }], {
+      env: {
+        GROQ_API_KEY: 'gsk_invalid_1234567890',
+        GEMINI_API_KEY: 'AIzaTestKey1234567890'
+      },
+      fetchImpl
+    });
+    assert.equal(groqCalls.length, 1);
+    assert.equal(res.provider, 'gemini');
+    assert.equal(res.text, 'hello from gemini');
+    assert.match(formatDiagnostics(res.diagnostics), /Groq HTTP 401/);
+  });
+
+  it('returns clear diagnostic message when no API keys are configured', async () => {
+    resetLlmState();
+    const res = await callLlmWithFallback([{ role: 'user', content: 'ping' }], {
+      env: {},
+      fetchImpl: async () => {
+        throw new Error('should not be called');
+      }
+    });
+    assert.equal(res.text, null);
+    assert.match(formatDiagnostics(res.diagnostics), /No AI API keys configured/);
   });
 });

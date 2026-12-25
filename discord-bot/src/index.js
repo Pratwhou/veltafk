@@ -16,6 +16,7 @@ import {
   handleGithubModal,
   initGithubOwner
 } from './githubOwner.js';
+import { callLlmWithFallback } from './llmClient.js';
 import {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -1517,7 +1518,6 @@ VeltLauncher Knowledge Base (use when asked about VeltLauncher):
 - Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers. Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
 - Server Channels: Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules.`;
 
-const groqModelCooldowns = new Map();
 const qaHistory = new Map();
 const QA_HISTORY_MAX_MSGS = 12;
 const QA_HISTORY_TTL_MS = 30 * 60 * 1000;
@@ -1568,118 +1568,14 @@ async function answerSupportQuestion(question, _isOwner = false, historyKey = nu
     { role: 'user', content: question }
   ];
 
-  // 1. Groq (https://console.groq.com) — GROQ_API_KEY
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (groqKey) {
-    const models = [
-      ...new Set(
-        [
-          process.env.GROQ_MODEL?.trim(),
-          'llama-3.3-70b-versatile',
-          'meta-llama/llama-4-scout-17b-16e-instruct',
-          'qwen/qwen3-32b',
-          'openai/gpt-oss-120b',
-          'openai/gpt-oss-20b',
-          'llama-3.1-8b-instant'
-        ].filter(Boolean)
-      )
-    ];
-    const now = Date.now();
-    // Try non-cooled-down models first, then any remaining models as last resort
-    const orderedModels = [
-      ...models.filter((m) => (groqModelCooldowns.get(m) || 0) <= now),
-      ...models.filter((m) => (groqModelCooldowns.get(m) || 0) > now)
-    ];
-    for (const model of orderedModels) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${groqKey}`
-          },
-          signal: AbortSignal.timeout(15000),
-          body: JSON.stringify({
-            model,
-            temperature: 0.6,
-            max_tokens: 4096,
-            messages: chatMessages
-          })
-        });
-        if (res.ok) {
-          groqModelCooldowns.delete(model);
-          const data = await res.json();
-          const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) {
-            appendQaHistory(historyKey, question, text);
-            return text;
-          }
-        } else {
-          if (res.status === 429) {
-            const retrySec = Number(res.headers.get('retry-after')) || 60;
-            groqModelCooldowns.set(model, Date.now() + Math.min(Math.max(retrySec, 15), 300) * 1000);
-          }
-          console.error('[SupportQA] Groq', model, 'status:', res.status);
-        }
-      } catch (e) {
-        console.error('[SupportQA] Groq error:', model, e.message);
-      }
-    }
-  }
-
-  // 2. xAI Grok (https://console.x.ai) — XAI_API_KEY or GROK_API_KEY
-  const xaiKey = (process.env.XAI_API_KEY || process.env.GROK_API_KEY)?.trim();
-  if (xaiKey) {
-    try {
-      const res = await fetch('https://api.x.ai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${xaiKey}`
-        },
-        body: JSON.stringify({
-          model: process.env.XAI_MODEL || 'grok-2-latest',
-          temperature: 0.3,
-          max_tokens: 2048,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: question }
-          ]
-        })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.choices?.[0]?.message?.content?.trim();
-        if (text) return text.slice(0, 3900);
-      }
-    } catch (e) {
-      console.error('[SupportQA] xAI Grok error:', e.message);
-    }
-  }
-
-  // 3. Google Gemini (https://aistudio.google.com/apikey) — GEMINI_API_KEY
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: question }] }]
-          })
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) return text.slice(0, 3900);
-      }
-    } catch (e) {
-      console.error('[SupportQA] Gemini error:', e.message);
-    }
+  const result = await callLlmWithFallback(chatMessages, {
+    maxTokens: 4096,
+    temperature: 0.6,
+    timeoutMs: 15000
+  });
+  if (result.text) {
+    appendQaHistory(historyKey, question, result.text);
+    return result.text;
   }
 
   const q = question.toLowerCase();

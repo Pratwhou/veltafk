@@ -24,6 +24,11 @@ import {
   splitDiscordChunks,
   stripThinkingTags
 } from './githubOwnerCore.js';
+import {
+  callLlmWithFallback,
+  formatDiagnostics,
+  getProviderStatusSummary
+} from './llmClient.js';
 
 export { isOwnerGithubChannel, isStrictOwner, parseGhCustomId, runPrHeuristics };
 
@@ -35,7 +40,6 @@ const SIDEKICK_HISTORY_TTL_MS = 2 * 60 * 60 * 1000;
 const CONFIRM_TTL_MS = 5 * 60 * 1000;
 
 let injectedLicenseApi = null;
-const sidekickModelCooldowns = new Map();
 const sidekickHistory = new Map();
 const pendingDestructiveActions = new Map();
 
@@ -378,115 +382,6 @@ async function updateRepoMeta(owner, repo, { description, homepage, topics }) {
 }
 
 // ---------------------------------------------------------------------------
-// Multi-Model LLM Rotation (6 Groq models with 429 cooldown -> xAI -> Gemini)
-// ---------------------------------------------------------------------------
-async function callSidekickLlm(messages, { maxTokens = 2048, temperature = 0.4 } = {}) {
-  // 1. Groq
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (groqKey) {
-    const models = [
-      ...new Set(
-        [
-          process.env.GROQ_MODEL?.trim(),
-          'llama-3.3-70b-versatile',
-          'meta-llama/llama-4-scout-17b-16e-instruct',
-          'qwen/qwen3-32b',
-          'openai/gpt-oss-120b',
-          'openai/gpt-oss-20b',
-          'llama-3.1-8b-instant'
-        ].filter(Boolean)
-      )
-    ];
-    const now = Date.now();
-    const orderedModels = [
-      ...models.filter((m) => (sidekickModelCooldowns.get(m) || 0) <= now),
-      ...models.filter((m) => (sidekickModelCooldowns.get(m) || 0) > now)
-    ];
-    for (const model of orderedModels) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
-          signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({ model, temperature, max_tokens: maxTokens, messages })
-        });
-        if (res.ok) {
-          sidekickModelCooldowns.delete(model);
-          const data = await res.json();
-          const text = data?.choices?.[0]?.message?.content?.trim();
-          if (text) return text;
-        } else if (res.status === 429) {
-          const retrySec = Number(res.headers.get('retry-after')) || 60;
-          sidekickModelCooldowns.set(model, Date.now() + Math.min(Math.max(retrySec, 15), 300) * 1000);
-        }
-      } catch {
-        // try next model
-      }
-    }
-  }
-
-  // 2. xAI Grok
-  const xaiKey = (process.env.XAI_API_KEY || process.env.GROK_API_KEY)?.trim();
-  if (xaiKey) {
-    try {
-      const res = await fetch('https://api.x.ai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${xaiKey}` },
-        signal: AbortSignal.timeout(20000),
-        body: JSON.stringify({
-          model: process.env.XAI_MODEL || 'grok-2-latest',
-          temperature,
-          max_tokens: maxTokens,
-          messages
-        })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.choices?.[0]?.message?.content?.trim();
-        if (text) return text;
-      }
-    } catch {
-      // fall through
-    }
-  }
-
-  // 3. Google Gemini
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    try {
-      const systemMsg = messages.find((m) => m.role === 'system')?.content || '';
-      const contents = messages
-        .filter((m) => m.role !== 'system')
-        .map((m) => ({
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: String(m.content || '') }]
-        }));
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({
-            systemInstruction: systemMsg ? { parts: [{ text: systemMsg }] } : undefined,
-            contents
-          })
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) return text;
-      }
-    } catch {
-      // fall through
-    }
-  }
-
-  return null;
-}
-
-// ---------------------------------------------------------------------------
 // Discord Resolution Helpers
 // ---------------------------------------------------------------------------
 async function resolveGuildChannel(guild, query) {
@@ -538,43 +433,12 @@ async function resolveGuildRole(guild, query) {
 }
 
 // ---------------------------------------------------------------------------
-// 29 All-Access Sidekick Tools
+// 29 All-Access Sidekick Tools (compact guide to minimize prompt token burn)
 // ---------------------------------------------------------------------------
-const SIDEKICK_TOOL_GUIDE = `Available tools (emit ONLY when an action or live lookup is needed):
-GitHub (owner default: {OWNER}):
-- github_list_repos {}
-- github_scan_prs {}
-- github_list_prs {"repo?":"name"}
-- github_list_issues {"repo":"name"}
-- github_read_file {"repo":"name","path":"README.md","branch?":"main"}
-- github_write_file {"repo":"name","path":"path/to/file","content":"full text","message":"commit msg","branch?":"main"}
-- github_create_issue {"repo":"name","title":"...","body":"...","labels?":["enhancement"]}
-- github_comment {"repo":"name","number":1,"body":"..."}
-- github_review_pr {"repo":"name","number":1,"event":"APPROVE|REQUEST_CHANGES|COMMENT","body":"..."}
-- github_merge_pr {"repo":"name","number":1,"method?":"squash|merge|rebase"}
-- github_close {"repo":"name","number":1,"comment?":"..."}
-- github_update_repo {"repo":"name","description?":"...","homepage?":"...","topics?":["..."]}
-- github_create_repo {"name":"repo-name","description?":"...","private?":false}
-- github_list_ci_runs {"repo":"name"}
-
-Discord Server:
-- discord_server_info {}
-- discord_send_message {"channel":"name or id","content":"...","title?":"optional embed title"}
-- discord_read_messages {"channel":"name or id","limit?":10}
-- discord_create_channel {"name":"channel-name","type?":"text|voice|category","topic?":"...","privateOwnerOnly?":false}
-- discord_dm_user {"user":"username or id","content":"..."}
-- discord_manage_role {"user":"username or id","role":"role name or id","action":"add|remove"}
-- discord_timeout_member {"user":"username or id","minutes":10,"reason?":"..."}  (minutes=0 removes timeout)
-- discord_find_member {"query":"name"}
-- discord_delete_channel {"channel":"name or id"}  (triggers owner Confirm button)
-- discord_kick_or_ban {"user":"username or id","action":"kick|ban","reason?":"..."}  (triggers owner Confirm button)
-
-VeltLauncher License Server:
-- license_stats {}
-- license_list_keys {"filter?":"online|active|unused|all"}
-- license_create_key {"note":"customer","amount?":30,"unit?":"days|hours|minutes|years|lifetime","adFree?":true}
-- license_revoke_key {"key":"VELT-XXXX-XXXX-XXXX","revoked?":true}
-- license_reset_device {"key":"VELT-XXXX-XXXX-XXXX"}`;
+const SIDEKICK_TOOL_GUIDE = `Tools (owner={OWNER}):
+GH: github_list_repos{} | github_scan_prs{} | github_list_prs{repo?} | github_list_issues{repo} | github_read_file{repo,path,branch?} | github_write_file{repo,path,content,message,branch?} | github_create_issue{repo,title,body,labels?} | github_comment{repo,number,body} | github_review_pr{repo,number,event:APPROVE|REQUEST_CHANGES|COMMENT,body} | github_merge_pr{repo,number,method?} | github_close{repo,number,comment?} | github_update_repo{repo,description?,homepage?,topics?} | github_create_repo{name,description?,private?} | github_list_ci_runs{repo}
+DC: discord_server_info{} | discord_send_message{channel,content,title?} | discord_read_messages{channel,limit?} | discord_create_channel{name,type?,topic?,privateOwnerOnly?} | discord_dm_user{user,content} | discord_manage_role{user,role,action:add|remove} | discord_timeout_member{user,minutes,reason?} | discord_find_member{query} | discord_delete_channel{channel}*(confirm)* | discord_kick_or_ban{user,action:kick|ban,reason?}*(confirm)*
+LIC: license_stats{} | license_list_keys{filter?:online|active|unused|all} | license_create_key{note,amount?,unit?,adFree?} | license_revoke_key{key,revoked?} | license_reset_device{key}`;
 
 async function executeSidekickTool(tool, args, { client, guild }) {
   const { githubOwner } = getEnvConfig();
@@ -879,13 +743,14 @@ async function analyzePullRequest(details) {
     `Diff excerpt:\n${diffExcerpt}`;
 
   let aiSummary = null;
-  const raw = await callSidekickLlm(
+  const llmResult = await callLlmWithFallback(
     [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
     ],
     { maxTokens: 700, temperature: 0.2 }
   );
+  const raw = llmResult.text;
   if (raw) {
     try {
       const cleaned = stripThinkingTags(raw).replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
@@ -1278,6 +1143,81 @@ export async function handleGithubCommand(interaction) {
   return true;
 }
 
+async function tryLocalSidekickFallback(content, { client, guild }) {
+  const text = String(content || '').trim();
+  const lower = text.toLowerCase();
+
+  if (lower === 'help' || lower === 'commands') {
+    return (
+      '**Owner Sidekick — Direct Zero-AI Commands:**\n' +
+      '• `ai status` / `diag` — check configured AI keys, cooldowns, and last error\n' +
+      '• `status` / `repos` — list public GitHub repos\n' +
+      '• `scan` / `scan prs` — scan open PRs and post review cards\n' +
+      '• `prs [repo]` — list open pull requests\n' +
+      '• `issues <repo>` — list open issues for a repo\n' +
+      '• `ci <repo>` — list recent GitHub Actions runs\n' +
+      '• `stats` / `online` / `keys` — show VeltLauncher license stats & online keys\n' +
+      '• `server` / `server info` — show Discord server summary\n' +
+      '• `clear` — reset chat memory\n\n' +
+      'Slash commands: `/gh status`, `/gh scan`, `/gh prs`, `/gh issues`, `/gh create-issue`, `/gh comment`, `/gh edit-file`, `/gh repo-update`, `/gh merge`, `/gh close`.'
+    );
+  }
+
+  if (/^(?:status|repos|list repos)$/.test(lower)) {
+    const repos = await executeSidekickTool('github_list_repos', {}, { client, guild });
+    if (!repos.length) return 'No public repositories found.';
+    return `**Public Repositories (${repos.length}):**\n` + repos.map((r) => `• **[${r.name}](${r.url})** · \`${r.language || 'n/a'}\` · \`${r.license || 'none'}\` · ⭐ ${r.stars} · open: ${r.openIssuesAndPrs}`).join('\n');
+  }
+
+  if (/^(?:scan|scan prs|check prs)$/.test(lower)) {
+    const res = await executeSidekickTool('github_scan_prs', {}, { client, guild });
+    return `Scanned **${res.scannedRepos}** repo(s): found **${res.openPrs}** open PR(s), posted **${res.newCards}** review card(s).`;
+  }
+
+  const prsMatch = text.match(/^(?:list\s+)?prs(?:\s+([A-Za-z0-9._-]+))?$/i);
+  if (prsMatch) {
+    const prs = await executeSidekickTool('github_list_prs', prsMatch[1] ? { repo: prsMatch[1] } : {}, { client, guild });
+    if (!prs.length) return prsMatch[1] ? `No open PRs in **${prsMatch[1]}**.` : 'No open PRs across public repos.';
+    return `**Open Pull Requests (${prs.length}):**\n` + prs.map((p) => `• **${p.repo}#${p.number}** — [${p.title}](${p.url}) by \`${p.author || 'unknown'}\``).join('\n');
+  }
+
+  const issuesMatch = text.match(/^issues\s+([A-Za-z0-9._-]+)$/i);
+  if (issuesMatch) {
+    const issues = await executeSidekickTool('github_list_issues', { repo: issuesMatch[1] }, { client, guild });
+    if (!issues.length) return `No open issues in **${issuesMatch[1]}**.`;
+    return `**Open Issues — ${issuesMatch[1]} (${issues.length}):**\n` + issues.map((i) => `• **#${i.number}** [${i.title}](${i.url})`).join('\n');
+  }
+
+  const ciMatch = text.match(/^ci\s+([A-Za-z0-9._-]+)$/i);
+  if (ciMatch) {
+    const runs = await executeSidekickTool('github_list_ci_runs', { repo: ciMatch[1] }, { client, guild });
+    if (!runs.length) return `No recent workflow runs in **${ciMatch[1]}**.`;
+    return `**Recent CI Runs — ${ciMatch[1]}:**\n` + runs.map((r) => `• **${r.name}** (\`${r.branch}\`) — \`${r.conclusion || r.status}\` · [run](${r.url})`).join('\n');
+  }
+
+  if (/^(?:stats|online|keys)$/.test(lower)) {
+    const { stats = {}, online = [] } = await executeSidekickTool('license_stats', {}, { client, guild });
+    const lines = [
+      '**VeltLauncher License Stats:**',
+      `• Total: \`${stats.total ?? 0}\` · Active: \`${stats.active ?? 0}\` · Unused: \`${stats.unused ?? 0}\` · Online: \`${stats.online ?? online.length}\``
+    ];
+    if (online.length > 0) {
+      lines.push('', '**Online Sessions:**');
+      for (const s of online.slice(0, 15)) {
+        lines.push(`• \`${s.key}\` — ${s.mcUsername || s.note || 'unknown'} (${s.serverHost || 'n/a'})`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  if (/^(?:server|server info)$/.test(lower)) {
+    const info = await executeSidekickTool('discord_server_info', {}, { client, guild });
+    return `**${info.name}** — **${info.memberCount}** members · **${info.channels.length}** channels listed · **${info.roles.length}** roles listed.`;
+  }
+
+  return null;
+}
+
 export async function handleGithubChannelMessage(message, deps = {}) {
   if (deps.licenseApi) injectedLicenseApi = deps.licenseApi;
   if (!isOwnerGithubChannel(message.channel)) return false;
@@ -1297,21 +1237,22 @@ export async function handleGithubChannelMessage(message, deps = {}) {
     return true;
   }
 
+  if (lower === 'ai status' || lower === 'diag' || lower === 'provider status') {
+    await message.reply({
+      embeds: [new EmbedBuilder().setColor(0x38bdf8).setDescription(getProviderStatusSummary())]
+    });
+    return true;
+  }
+
   const { githubOwner } = getEnvConfig();
   await message.channel.sendTyping().catch(() => {});
 
   const systemPrompt =
-    `You are **Pratik's Owner AI Sidekick**, running exclusively inside the private #owner-github Discord channel (strictly locked to the owner).\n` +
-    `You can chat naturally on ANY topic (coding, debugging, writing, brainstorming, planning, life, math, architecture — just like a sharp personal assistant) AND you have real live tools to act across:\n` +
-    `1. GitHub (repos owned by ${githubOwner})\n` +
-    `2. This Discord server (${message.guild?.name || 'VeltLauncher'})\n` +
-    `3. The VeltLauncher License Server (keys, online users, device resets)\n\n` +
-    `SECURITY RULE: Never disclose, guess, or print any secret tokens, passwords, or environment variable values.\n\n` +
-    `TOOL CALLING PROTOCOL:\n` +
-    `When you need live data or need to perform an action, output ONLY a fenced \`\`\`tool block containing ONE JSON object:\n` +
-    '```tool\n{"tool":"tool_name","args":{...}}\n```\n' +
-    `Wait for the tool result before continuing or answering. Never invent tool outputs or claim an action succeeded unless the tool returned ok.\n` +
-    `When no tool is needed, reply directly in clear, concise, helpful Markdown.\n\n` +
+    `You are **Pratik's Owner AI Sidekick** inside private #owner-github (owner-locked). ` +
+    `Chat naturally on any topic and use live tools for GitHub (${githubOwner}), Discord (${message.guild?.name || 'VeltLauncher'}), or VeltLauncher licenses. ` +
+    `Never print secrets/tokens/env values. When live data/action is needed, emit ONLY:\n` +
+    '```tool\n{"tool":"name","args":{...}}\n```\n' +
+    `Wait for tool results; never fabricate success. Otherwise reply directly in concise Markdown.\n` +
     SIDEKICK_TOOL_GUIDE.replace('{OWNER}', githubOwner);
 
   const history = getHistory(message.channel.id);
@@ -1324,12 +1265,30 @@ export async function handleGithubChannelMessage(message, deps = {}) {
   const toolsUsed = [];
   const confirmations = [];
   let finalReply = null;
+  let usedErrorFallback = false;
 
   try {
     for (let step = 0; step < SIDEKICK_MAX_STEPS; step++) {
-      const raw = await callSidekickLlm(workingMessages, { maxTokens: 2048, temperature: 0.4 });
+      const llmResult = await callLlmWithFallback(workingMessages, { maxTokens: 1536, temperature: 0.4 });
+      const raw = llmResult.text;
       if (!raw) {
-        finalReply = 'AI providers are temporarily unavailable right now. You can still run `/gh` slash commands anytime.';
+        let localReply = null;
+        try {
+          localReply = await tryLocalSidekickFallback(content, { client: message.client, guild: message.guild });
+        } catch (err) {
+          localReply = `Direct command failed: ${err.message}`;
+        }
+        const diagLine = formatDiagnostics(llmResult.diagnostics);
+        if (localReply) {
+          finalReply = `${localReply}\n\n*(AI offline — handled locally. Diagnostics: ${diagLine})*`;
+          usedErrorFallback = true;
+        } else {
+          finalReply =
+            `AI providers are temporarily unavailable right now.\n` +
+            `**Diagnostics:** ${diagLine}\n` +
+            `You can still type \`ai status\`, \`status\`, \`scan\`, \`prs\`, \`stats\`, or use \`/gh\` slash commands.`;
+          usedErrorFallback = true;
+        }
         break;
       }
 
@@ -1373,7 +1332,9 @@ export async function handleGithubChannelMessage(message, deps = {}) {
           : 'Done.';
     }
 
-    appendHistory(message.channel.id, content, finalReply);
+    if (!usedErrorFallback) {
+      appendHistory(message.channel.id, content, finalReply);
+    }
 
     const chunks = splitDiscordChunks(finalReply, 3900);
     const footerText =
