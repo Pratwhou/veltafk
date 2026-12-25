@@ -9,6 +9,14 @@ import {
   registerAllInOne
 } from './allInOne.js';
 import {
+  githubOwnerCommands,
+  handleGithubButton,
+  handleGithubChannelMessage,
+  handleGithubCommand,
+  handleGithubModal,
+  initGithubOwner
+} from './githubOwner.js';
+import {
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
@@ -598,7 +606,7 @@ const commands = [
     .setDescription('[Staff] Remove a member from the current ticket channel')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addUserOption((o) => o.setName('member').setDescription('Member to remove from this ticket').setRequired(true))
-].map((c) => c.toJSON()).concat(allInOneCommands);
+].map((c) => c.toJSON()).concat(allInOneCommands, githubOwnerCommands);
 
 const client = new Client({
   intents: [
@@ -639,6 +647,9 @@ client.once('ready', async () => {
     syncActiveUsersChannel().catch((err) => console.error('[ActiveUsers] Sync error:', err.message));
   }, 60 * 1000);
 
+  // Strict owner-only 🔒│owner-github PR pre-reviewer & command center
+  initGithubOwner(client).catch((err) => console.error('[GitHubOwner] Init error:', err.message));
+
   // Auto-purge 🤖│support-questions every 30 minutes (preserving the 1st intro embed)
   setInterval(async () => {
     try {
@@ -671,6 +682,7 @@ client.on('interactionCreate', async (interaction) => {
   // Interactive Admin Console Modal Submissions
   if (interaction.isModalSubmit()) {
     try {
+      if (await handleGithubModal(interaction)) return;
       if (!isAuthorized(interaction)) {
         await interaction.reply({ content: 'Owner/Admin permission required.', ephemeral: true });
         return;
@@ -934,6 +946,7 @@ client.on('interactionCreate', async (interaction) => {
   if (interaction.isButton()) {
     try {
       if (await handleAllInOneButton(interaction)) return;
+      if (await handleGithubButton(interaction)) return;
       const { customId, guild, user } = interaction;
 
       // Admin Console Buttons
@@ -1216,6 +1229,7 @@ client.on('interactionCreate', async (interaction) => {
     const { commandName, guild } = interaction;
 
     if (await handleAllInOneCommand(interaction, client)) return;
+    if (await handleGithubCommand(interaction)) return;
 
     if (commandName === 'serverinfo') {
       const embed = new EmbedBuilder()
@@ -1787,6 +1801,8 @@ client.on('messageCreate', async (message) => {
     }
     return;
   }
+
+  if (await handleGithubChannelMessage(message)) return;
 
   if (!/support-questions/i.test(chName)) return;
   try {

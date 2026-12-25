@@ -1,0 +1,118 @@
+import path from 'node:path';
+
+export const CHANNEL_PATTERN = /owner-github/i;
+
+const SECRET_PATTERNS = [
+  { label: 'AWS access key pattern', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { label: 'GitHub PAT pattern', regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/ },
+  { label: 'GitHub fine-grained token pattern', regex: /\bgithub_pat_[A-Za-z0-9_]{60,}\b/ },
+  { label: 'Stripe live key pattern', regex: /\b(?:sk|rk)_live_[0-9A-Za-z]{20,}\b/ },
+  { label: 'Private key header', regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  { label: 'Discord token pattern', regex: /\b[MN][A-Za-z\d]{23,28}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,38}\b/ }
+];
+
+export function isStrictOwner(userId, configuredOwnerId = process.env.OWNER_ID?.trim() || '') {
+  return Boolean(configuredOwnerId && userId && String(userId) === String(configuredOwnerId));
+}
+
+export function isOwnerGithubChannel(channel) {
+  return Boolean(channel && CHANNEL_PATTERN.test(channel.name || ''));
+}
+
+export function parseGhCustomId(customId) {
+  if (typeof customId !== 'string') return null;
+  if (customId.startsWith('gh_act:')) {
+    const parts = customId.split(':');
+    if (parts.length !== 4) return null;
+    const [, action, repo, numStr] = parts;
+    const number = Number(numStr);
+    if (!['merge', 'approve', 'reqchanges', 'close'].includes(action)) return null;
+    if (!/^[A-Za-z0-9._-]+$/.test(repo)) return null;
+    if (!Number.isInteger(number) || number <= 0) return null;
+    return { kind: 'button', action, repo, number };
+  }
+  if (customId.startsWith('gh_modal_req:')) {
+    const parts = customId.split(':');
+    if (parts.length !== 3) return null;
+    const [, repo, numStr] = parts;
+    const number = Number(numStr);
+    if (!/^[A-Za-z0-9._-]+$/.test(repo)) return null;
+    if (!Number.isInteger(number) || number <= 0) return null;
+    return { kind: 'modal', action: 'reqchanges', repo, number };
+  }
+  return null;
+}
+
+/**
+ * Deterministic security & quality heuristics for incoming pull requests.
+ */
+export function runPrHeuristics({ pr, files = [], checks = [] }) {
+  const critical = [];
+  const cautions = [];
+  const totalChanges = files.reduce((acc, f) => acc + (f.additions || 0) + (f.deletions || 0), 0);
+
+  for (const f of files) {
+    const name = f.filename || '';
+    if (/^license(?:\.md|\.txt)?$/i.test(path.basename(name))) {
+      critical.push(`Modifies license file: \`${name}\``);
+    }
+    if (/^\.github\/workflows\//i.test(name)) {
+      critical.push(`Modifies CI/workflow file: \`${name}\``);
+    }
+    const patch = f.patch || '';
+    if (patch) {
+      for (const line of patch.split('\n')) {
+        if (!line.startsWith('+') || line.startsWith('+++')) continue;
+        for (const sig of SECRET_PATTERNS) {
+          if (sig.regex.test(line)) {
+            critical.push(`Possible secret detected in \`${name}\` (${sig.label})`);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const failingChecks = checks.filter(
+    (c) => c.status === 'completed' && ['failure', 'timed_out', 'action_required'].includes(c.conclusion)
+  );
+  const pendingChecks = checks.filter((c) => c.status !== 'completed');
+  if (failingChecks.length > 0) {
+    critical.push(`Failing CI check(s): ${failingChecks.map((c) => c.name).slice(0, 3).join(', ')}`);
+  }
+  if (pendingChecks.length > 0) {
+    cautions.push(`${pendingChecks.length} CI check(s) still pending`);
+  }
+
+  const bodyLen = (pr?.body || '').trim().length;
+  if (bodyLen < 15) {
+    cautions.push('PR description is missing or very short (<15 chars)');
+  }
+  if (files.length > 25 || totalChanges > 1000) {
+    cautions.push(`Large PR (${files.length} files, ${totalChanges} changed lines)`);
+  }
+  if (pr?.mergeable === false) {
+    cautions.push('Has merge conflicts with base branch');
+  }
+
+  let verdict = 'PRE_APPROVED';
+  if (critical.length > 0) {
+    verdict = 'FLAGGED';
+  } else if (cautions.length >= 2) {
+    verdict = 'NEEDS_CHANGES';
+  }
+
+  return {
+    verdict,
+    critical,
+    cautions,
+    stats: {
+      filesChanged: files.length,
+      additions: files.reduce((a, f) => a + (f.additions || 0), 0),
+      deletions: files.reduce((a, f) => a + (f.deletions || 0), 0),
+      failingChecks: failingChecks.length,
+      pendingChecks: pendingChecks.length,
+      passingChecks: checks.filter((c) => c.conclusion === 'success').length
+    }
+  };
+}
