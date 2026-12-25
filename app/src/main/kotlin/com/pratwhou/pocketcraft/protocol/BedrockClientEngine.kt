@@ -3,6 +3,7 @@ package com.pratwhou.pocketcraft.protocol
 import android.content.Context
 import android.util.Base64
 import com.google.gson.JsonParser
+import com.pratwhou.pocketcraft.BuildConfig
 import com.pratwhou.pocketcraft.model.AfkSettings
 import com.pratwhou.pocketcraft.model.ChatLine
 import com.pratwhou.pocketcraft.model.CommandLoop
@@ -44,6 +45,7 @@ import org.cloudburstmc.protocol.bedrock.data.auth.CertificateChainPayload
 import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData
 import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginType
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockClientInitializer
+import org.cloudburstmc.protocol.bedrock.packet.AvailableCommandsPacket
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacketHandler
 import org.cloudburstmc.protocol.bedrock.packet.ClientToServerHandshakePacket
 import org.cloudburstmc.protocol.bedrock.packet.CommandRequestPacket
@@ -124,6 +126,8 @@ class BedrockClientEngine(
     private var reconnectJob: Job? = null
     private val loopJobs = mutableListOf<Job>()
     private var antiAfkSign = 1f
+    @Volatile private var availableCommands: List<String> = emptyList()
+    @Volatile private var lastAutoWelcomeMs: Long = 0L
 
     val isConnected: Boolean
         get() = session?.isConnected == true
@@ -415,6 +419,16 @@ class BedrockClientEngine(
                 return PacketSignal.HANDLED
             }
 
+            override fun handle(packet: AvailableCommandsPacket): PacketSignal {
+                availableCommands = packet.commands
+                    ?.mapNotNull { it.name?.trim()?.takeIf { n -> n.isNotBlank() } }
+                    ?.distinct()
+                    ?.sorted()
+                    .orEmpty()
+                log("PKT", "Loaded ${availableCommands.size} Bedrock commands for TAB autocomplete")
+                return PacketSignal.HANDLED
+            }
+
             override fun handle(packet: TextPacket): PacketSignal {
                 val raw = packet.message?.toString().orEmpty()
                 val formatted = if (!packet.sourceName.isNullOrBlank() && packet.type == TextPacket.Type.CHAT) {
@@ -510,6 +524,53 @@ class BedrockClientEngine(
         } else null
         callbacks.onChat(ChatLine(plain = plain, keywordHit = hit))
         if (hit != null) callbacks.onAlert("Keyword Alert: $hit", plain.take(120))
+
+        if (BuildConfig.OWNER_EDITION && afkSettings.autoWelcome) {
+            val lower = plain.lowercase()
+            val mentionsSelf = playerName.isNotBlank() && plain.contains(playerName, ignoreCase = true)
+            if (!lower.contains("/welcome") && !mentionsSelf && AUTO_WELCOME_REGEX.containsMatchIn(plain)) {
+                val now = System.currentTimeMillis()
+                if (now - lastAutoWelcomeMs >= 6_000L) {
+                    lastAutoWelcomeMs = now
+                    scope.launch {
+                        delay(550L)
+                        if (isConnected) {
+                            sendChat("/welcome")
+                            log("AUTO", "Auto-Welcome triggered -> /welcome")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestTabComplete(input: String) {
+        val matches: List<String>
+        val start: Int
+        val length: Int
+        if (input.startsWith("/") && !input.contains(' ')) {
+            val prefix = input.removePrefix("/")
+            start = 1
+            length = prefix.length
+            matches = availableCommands
+                .filter { prefix.isEmpty() || it.startsWith(prefix, ignoreCase = true) }
+                .take(24)
+        } else {
+            val lastSpace = input.lastIndexOf(' ')
+            start = lastSpace + 1
+            val prefix = input.substring(start)
+            length = prefix.length
+            matches = tabPlayers.values.map { it.name }
+                .filter { it.isNotBlank() && (prefix.isEmpty() || it.startsWith(prefix, ignoreCase = true)) }
+                .distinct()
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                .take(24)
+        }
+        callbacks.onTabSuggestions(input, start, length, matches)
+    }
+
+    companion object {
+        private val AUTO_WELCOME_REGEX = Regex("\\bwelcome\\b", RegexOption.IGNORE_CASE)
     }
 
     fun sendChat(message: String) {

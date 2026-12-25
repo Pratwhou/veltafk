@@ -1418,6 +1418,172 @@ socket.on('disconnect', () => {
 
 state.sessions = [];
 state.activeSessionId = null;
+state.ownerEdition = false;
+state.tab = { base: '', start: 0, length: 0, matches: [], index: -1, lastApplied: null };
+
+function ensureTabCompleteUI() {
+  if (!document.getElementById('vl-tab-styles')) {
+    const st = document.createElement('style');
+    st.id = 'vl-tab-styles';
+    st.textContent = `
+      .chat-tab-suggestions {
+        display: flex; align-items: center; gap: 6px; overflow-x: auto;
+        padding: 4px 2px 6px;
+      }
+      .chat-tab-suggestions.hidden { display: none; }
+      .vl-tab-chip {
+        flex: 0 0 auto; background: #1A1D28; border: 1px solid #31374B;
+        color: #E2E8F0; border-radius: 7px; padding: 4px 9px;
+        font-family: 'JetBrains Mono', monospace; font-size: 11.5px; cursor: pointer;
+      }
+      .vl-tab-chip.is-active {
+        background: rgba(229,160,13,0.18); border-color: #E5A00D; color: #FFE3A3;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+}
+
+function applyTabMatch(base, start, length, match, appendSpace = false) {
+  const s = Math.max(0, Math.min(base.length, Number(start) || 0));
+  const e = Math.max(s, Math.min(base.length, s + Math.max(0, Number(length) || 0)));
+  const suffix = appendSpace && !String(match).endsWith(' ') ? ' ' : '';
+  return base.slice(0, s) + match + suffix + base.slice(e);
+}
+
+function clearTabSuggestions() {
+  state.tab = { base: '', start: 0, length: 0, matches: [], index: -1, lastApplied: null };
+  const box = document.getElementById('chat-tab-suggestions');
+  if (box) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+  }
+}
+
+function renderTabSuggestions() {
+  ensureTabCompleteUI();
+  const box = document.getElementById('chat-tab-suggestions');
+  if (!box) return;
+  const { base, start, length, matches, index } = state.tab;
+  if (!matches || !matches.length) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  matches.forEach((m, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `vl-tab-chip pressable${idx === index ? ' is-active' : ''}`;
+    btn.textContent = m;
+    btn.addEventListener('click', () => {
+      const val = applyTabMatch(base, start, length, m, true);
+      els.chatInput.value = val;
+      els.chatInput.focus();
+      clearTabSuggestions();
+    });
+    box.appendChild(btn);
+  });
+}
+
+function triggerChatTabComplete() {
+  const currentVal = els.chatInput.value || '';
+  if (state.tab.matches.length && state.tab.index >= 0 && currentVal === state.tab.lastApplied) {
+    const nextIdx = (state.tab.index + 1) % state.tab.matches.length;
+    state.tab.index = nextIdx;
+    const nextVal = applyTabMatch(state.tab.base, state.tab.start, state.tab.length, state.tab.matches[nextIdx]);
+    state.tab.lastApplied = nextVal;
+    els.chatInput.value = nextVal;
+    els.chatInput.focus();
+    renderTabSuggestions();
+    return;
+  }
+  const base = currentVal;
+  socket.emit('tabComplete', { text: base }, (res) => {
+    if (!res || !Array.isArray(res.matches) || !res.matches.length) {
+      clearTabSuggestions();
+      showToast('No command suggestions available', 'info', 1600);
+      return;
+    }
+    const nextVal = applyTabMatch(base, res.start, res.length, res.matches[0]);
+    state.tab = {
+      base,
+      start: res.start || 0,
+      length: res.length || 0,
+      matches: res.matches,
+      index: 0,
+      lastApplied: nextVal
+    };
+    els.chatInput.value = nextVal;
+    els.chatInput.focus();
+    renderTabSuggestions();
+  });
+}
+
+function ensureOwnerWelcomeToggle() {
+  const list = document.querySelector('.afk-list');
+  if (!list) return;
+  const existing = document.getElementById('vl-owner-welcome-row');
+  if (!state.ownerEdition) {
+    if (existing) existing.remove();
+    return;
+  }
+  if (!existing) {
+    const row = document.createElement('label');
+    row.id = 'vl-owner-welcome-row';
+    row.className = 'afk-row';
+    row.setAttribute('for', 'toggle-auto-welcome');
+    row.innerHTML = `
+      <div class="afk-row-text">
+        <strong>Auto-Welcome (/welcome)</strong>
+        <span>Owner Edition · Send /welcome whenever chat says "welcome"</span>
+      </div>
+      <input id="toggle-auto-welcome" type="checkbox" role="switch" class="ios-switch">
+    `;
+    list.prepend(row);
+    row.querySelector('#toggle-auto-welcome').addEventListener('change', (e) => {
+      socket.emit('updateAfk', { autoWelcome: Boolean(e.target.checked) });
+    });
+  }
+  const cb = document.getElementById('toggle-auto-welcome');
+  if (cb) cb.checked = state.config.afk?.autoWelcome !== false;
+}
+
+const btnChatTab = document.getElementById('btn-chat-tab');
+if (btnChatTab) {
+  btnChatTab.addEventListener('click', (e) => {
+    e.preventDefault();
+    haptic(10);
+    triggerChatTabComplete();
+  });
+}
+els.chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    triggerChatTabComplete();
+  }
+});
+els.chatInput.addEventListener('input', () => {
+  if (state.tab.lastApplied !== null && els.chatInput.value !== state.tab.lastApplied) {
+    clearTabSuggestions();
+  }
+});
+els.chatForm.addEventListener('submit', () => {
+  clearTabSuggestions();
+});
+
+socket.on('bootstrap', (data) => {
+  if (data && typeof data.ownerEdition === 'boolean') {
+    state.ownerEdition = data.ownerEdition;
+    ensureOwnerWelcomeToggle();
+  }
+});
+socket.on('configUpdate', () => {
+  ensureOwnerWelcomeToggle();
+});
+
+ensureTabCompleteUI();
 
 function ensureMultiAccountStyles() {
   if (document.getElementById('vl-multi-styles')) return;

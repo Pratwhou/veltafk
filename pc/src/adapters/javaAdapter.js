@@ -55,10 +55,11 @@ function parseWindowTitle(title) {
 }
 
 export class JavaAdapter extends EventEmitter {
-  constructor(authCacheDir) {
+  constructor(authCacheDir, ownerEdition = false) {
     super();
     this.edition = 'java';
     this.authCacheDir = authCacheDir;
+    this.ownerEdition = Boolean(ownerEdition);
     this.bot = null;
     this.serverConfig = null;
     this.afkConfig = {};
@@ -68,6 +69,9 @@ export class JavaAdapter extends EventEmitter {
     this.isWalking = false;
     this.walkTarget = null;
     this.activeControls = new Set();
+    this.commandNodes = [];
+    this.rootCommandIndex = 0;
+    this._lastAutoWelcomeMs = 0;
 
     this._statsTimer = null;
     this._mapTimer = null;
@@ -125,6 +129,13 @@ export class JavaAdapter extends EventEmitter {
     }
 
     this.bot = bot;
+    this.commandNodes = [];
+    this.rootCommandIndex = 0;
+
+    bot._client?.on('declare_commands', (packet) => {
+      this.commandNodes = Array.isArray(packet?.nodes) ? packet.nodes : [];
+      this.rootCommandIndex = Number(packet?.rootIndex) || 0;
+    });
 
     // Load plugins safely
     try {
@@ -228,6 +239,21 @@ export class JavaAdapter extends EventEmitter {
           keyword: keywordHit,
           message: `Keyword "${keywordHit}" matched: ${parsed.plain.slice(0, 120)}`
         });
+      }
+
+      if (this.ownerEdition && this.afkConfig.autoWelcome) {
+        const lower = parsed.plain.toLowerCase();
+        const selfName = String(this.bot?.username || '').toLowerCase();
+        const mentionsSelf = selfName && lower.includes(selfName);
+        if (!lower.includes('/welcome') && !mentionsSelf && /\bwelcome\b/i.test(parsed.plain)) {
+          const now = Date.now();
+          if (now - this._lastAutoWelcomeMs >= 6000) {
+            this._lastAutoWelcomeMs = now;
+            setTimeout(() => {
+              if (this.bot) this.sendChat('/welcome');
+            }, 550);
+          }
+        }
       }
     });
 
@@ -344,6 +370,139 @@ export class JavaAdapter extends EventEmitter {
     this.cleanupTimers();
     this._destroyBotInstance(reason);
     this._emitStatus('disconnected', reason);
+  }
+
+  async tabComplete(rawText = '') {
+    const text = String(rawText || '');
+    const onlinePlayers = Object.keys(this.bot?.players || {}).filter(Boolean);
+    const local = this._computeLocalSuggestions(text, onlinePlayers);
+    let serverMatches = [];
+    if (text.startsWith('/') && typeof this.bot?.tabComplete === 'function') {
+      try {
+        const res = await Promise.race([
+          this.bot.tabComplete(text, true, false),
+          new Promise((resolve) => setTimeout(() => resolve([]), 1200))
+        ]);
+        if (Array.isArray(res)) {
+          serverMatches = res
+            .map((entry) => (typeof entry === 'string' ? entry : entry?.match))
+            .filter(Boolean);
+        }
+      } catch {
+        serverMatches = [];
+      }
+    }
+    const merged = [];
+    const seen = new Set();
+    for (const item of [...serverMatches, ...local.matches]) {
+      const k = String(item).toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(String(item));
+      }
+      if (merged.length >= 24) break;
+    }
+    return { start: local.start, length: local.length, matches: merged };
+  }
+
+  _computeLocalSuggestions(text, onlinePlayers) {
+    if (!text.startsWith('/')) {
+      const lastSpace = text.lastIndexOf(' ');
+      const start = lastSpace + 1;
+      const prefix = text.slice(start).toLowerCase();
+      const matches = onlinePlayers
+        .filter((n) => !prefix || n.toLowerCase().startsWith(prefix))
+        .sort((a, b) => a.localeCompare(b))
+        .slice(0, 24);
+      return { start, length: text.length - start, matches };
+    }
+
+    const parts = text.slice(1).split(' ');
+    const completed = parts.length > 1 ? parts.slice(0, -1) : [];
+    const prefix = parts[parts.length - 1] || '';
+    const prefixLow = prefix.toLowerCase();
+    const start = text.length - prefix.length;
+    const length = prefix.length;
+
+    const nodes = this.commandNodes || [];
+    if (!nodes.length) {
+      const matches = completed.length
+        ? onlinePlayers.filter((n) => !prefixLow || n.toLowerCase().startsWith(prefixLow)).sort().slice(0, 24)
+        : [];
+      return { start, length, matches };
+    }
+
+    const resolveIdx = (idx) => {
+      let cur = idx;
+      for (let i = 0; i < 6; i++) {
+        const node = nodes[cur];
+        if (!node) break;
+        const r = node.redirectNode;
+        if (typeof r === 'number' && nodes[r]) cur = r;
+        else break;
+      }
+      return cur;
+    };
+
+    let frontier = new Set([resolveIdx(this.rootCommandIndex)]);
+    for (const tok of completed) {
+      if (!tok) continue;
+      const next = new Set();
+      for (const idx of frontier) {
+        const node = nodes[idx];
+        if (!node || !Array.isArray(node.children)) continue;
+        let matchedLit = false;
+        for (const ci of node.children) {
+          const child = nodes[ci];
+          if (!child) continue;
+          const isLit = child.type === 'literal' || child.flags?.command_node_type === 1;
+          const name = child.extraNodeData?.name || child.name;
+          if (isLit && name && name.toLowerCase() === tok.toLowerCase()) {
+            next.add(resolveIdx(ci));
+            matchedLit = true;
+          }
+        }
+        if (!matchedLit) {
+          for (const ci of node.children) {
+            const child = nodes[ci];
+            if (!child) continue;
+            const isArg = child.type === 'argument' || child.flags?.command_node_type === 2;
+            if (isArg) next.add(resolveIdx(ci));
+          }
+        }
+      }
+      frontier = next;
+      if (!frontier.size) break;
+    }
+
+    const literals = [];
+    let wantsPlayers = false;
+    for (const idx of frontier) {
+      const node = nodes[idx];
+      if (!node || !Array.isArray(node.children)) continue;
+      for (const ci of node.children) {
+        const child = nodes[ci];
+        if (!child) continue;
+        const isLit = child.type === 'literal' || child.flags?.command_node_type === 1;
+        const isArg = child.type === 'argument' || child.flags?.command_node_type === 2;
+        if (isLit) {
+          const name = child.extraNodeData?.name || child.name;
+          if (name && (!prefixLow || name.toLowerCase().startsWith(prefixLow))) {
+            literals.push(name);
+          }
+        } else if (isArg) {
+          wantsPlayers = true;
+        }
+      }
+    }
+
+    const out = [...new Set(literals)].sort((a, b) => a.localeCompare(b));
+    if (completed.length && (wantsPlayers || !out.length)) {
+      for (const p of onlinePlayers.filter((n) => !prefixLow || n.toLowerCase().startsWith(prefixLow)).sort()) {
+        if (!out.includes(p)) out.push(p);
+      }
+    }
+    return { start, length, matches: out.slice(0, 24) };
   }
 
   sendChat(message) {

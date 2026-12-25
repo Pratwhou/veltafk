@@ -33,8 +33,11 @@ import com.pratwhou.pocketcraft.model.OnlinePlayer
 import com.pratwhou.pocketcraft.model.PlayerStats
 import com.pratwhou.pocketcraft.model.PocketCraftUiState
 import com.pratwhou.pocketcraft.model.RadarEntity
+import com.pratwhou.pocketcraft.model.SavedAccount
 import com.pratwhou.pocketcraft.model.SavedLicense
+import com.pratwhou.pocketcraft.model.ServerEdition
 import com.pratwhou.pocketcraft.model.ServerEntry
+import com.pratwhou.pocketcraft.model.SessionSummary
 import com.pratwhou.pocketcraft.protocol.EngineCallbacks
 import com.pratwhou.pocketcraft.protocol.MinecraftClientEngine
 import kotlinx.coroutines.CoroutineScope
@@ -51,19 +54,164 @@ import kotlinx.coroutines.launch
 
 /**
  * Process-wide controller bridging Compose UI and the 24/7 ForegroundService.
+ * Supports unlimited simultaneous Java & Bedrock account sessions.
  */
 object PocketCraftController {
+    private class SessionRecord(
+        val id: String,
+        val server: ServerEntry,
+        val engine: MinecraftClientEngine,
+        var connectionState: ConnectionState = ConnectionState.CONNECTING,
+        var statusMessage: String = "Connecting to ${server.host}:${server.port}...",
+        var lastError: String? = null,
+        var username: String? = null,
+        var msaPrompt: MsaCodePrompt? = null,
+        var stats: PlayerStats = PlayerStats(),
+        var chat: List<ChatLine> = emptyList(),
+        var players: List<OnlinePlayer> = emptyList(),
+        var entities: List<RadarEntity> = emptyList(),
+        var minimap: MinimapGrid = MinimapGrid(),
+        var inventory: Map<Int, InventorySlot> = emptyMap(),
+        var selectedHotbar: Int = 0,
+        var radarPaused: Boolean = false,
+        var sneaking: Boolean = false,
+        var tabSuggestions: List<String> = emptyList(),
+        var tabStart: Int = 0,
+        var tabLength: Int = 0,
+        var tabQuery: String = ""
+    )
+
     private val _uiState = MutableStateFlow(PocketCraftUiState())
     val uiState: StateFlow<PocketCraftUiState> = _uiState.asStateFlow()
+
+    private val sessionsLock = Any()
+    private val sessions = LinkedHashMap<String, SessionRecord>()
+    private var activeSessionId: String? = null
 
     @Volatile private var appContext: Context? = null
     @Volatile private var store: ConfigStore? = null
     @Volatile private var authClient: MicrosoftAuthClient? = null
     @Volatile private var licenseClient: LicenseClient? = null
-    @Volatile private var engine: MinecraftClientEngine? = null
     private val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var standaloneAuthJob: Job? = null
     private var heartbeatJob: Job? = null
+
+    private fun sessionKeyFor(server: ServerEntry): String {
+        val label = server.accountLabel.trim().lowercase().ifBlank { "main-account" }
+        val host = server.host.trim().lowercase()
+        return "${server.edition.name}:$label@$host:${server.port}"
+    }
+
+    private fun activeSessionLocked(): SessionRecord? {
+        val id = activeSessionId
+        if (id != null) {
+            val found = sessions[id]
+            if (found != null) return found
+        }
+        val first = sessions.values.firstOrNull()
+        activeSessionId = first?.id
+        return first
+    }
+
+    private fun currentEngine(): MinecraftClientEngine? = synchronized(sessionsLock) {
+        activeSessionLocked()?.engine
+    }
+
+    private fun upsertSavedAccount(label: String, edition: ServerEdition, username: String?) {
+        val cleanLabel = label.trim().ifBlank { return }
+        val cur = _uiState.value.config
+        val filtered = cur.accounts.filterNot {
+            it.edition == edition && it.label.equals(cleanLabel, ignoreCase = true)
+        }
+        val existing = cur.accounts.firstOrNull {
+            it.edition == edition && it.label.equals(cleanLabel, ignoreCase = true)
+        }
+        val nextAcc = SavedAccount(
+            label = cleanLabel,
+            edition = edition,
+            username = username ?: existing?.username ?: cleanLabel
+        )
+        val nextCfg = cur.copy(accounts = listOf(nextAcc) + filtered)
+        store?.saveConfig(nextCfg)
+        _uiState.update { it.copy(config = nextCfg) }
+    }
+
+    private fun publishStateLocked(ctx: Context? = appContext) {
+        val selected = activeSessionLocked()
+        val summaries = sessions.values.map { rec ->
+            SessionSummary(
+                id = rec.id,
+                server = rec.server,
+                connectionState = rec.connectionState,
+                statusMessage = rec.statusMessage,
+                username = rec.username ?: rec.server.accountLabel,
+                health = rec.stats.health,
+                food = rec.stats.food,
+                pingMs = rec.stats.pingMs,
+                selected = rec.id == selected?.id
+            )
+        }
+        val anyActive = sessions.values.any {
+            it.connectionState == ConnectionState.AUTHENTICATING ||
+                it.connectionState == ConnectionState.CONNECTING ||
+                it.connectionState == ConnectionState.ONLINE ||
+                it.connectionState == ConnectionState.RECONNECTING
+        }
+
+        _uiState.update { cur ->
+            if (selected != null) {
+                cur.copy(
+                    activeSessionId = selected.id,
+                    sessions = summaries,
+                    connectionState = selected.connectionState,
+                    statusMessage = selected.statusMessage,
+                    lastError = selected.lastError,
+                    activeServer = selected.server,
+                    username = selected.username ?: cur.username,
+                    msaPrompt = selected.msaPrompt ?: cur.msaPrompt.takeIf { standaloneAuthJob?.isActive == true },
+                    stats = selected.stats,
+                    chat = selected.chat,
+                    tabSuggestions = selected.tabSuggestions,
+                    tabStart = selected.tabStart,
+                    tabLength = selected.tabLength,
+                    tabQuery = selected.tabQuery,
+                    players = selected.players,
+                    entities = selected.entities,
+                    minimap = selected.minimap,
+                    inventory = selected.inventory,
+                    selectedHotbar = selected.selectedHotbar,
+                    radarPaused = selected.radarPaused,
+                    sneaking = selected.sneaking
+                )
+            } else {
+                cur.copy(
+                    activeSessionId = null,
+                    sessions = emptyList(),
+                    connectionState = if (standaloneAuthJob?.isActive == true) cur.connectionState else ConnectionState.DISCONNECTED,
+                    statusMessage = if (standaloneAuthJob?.isActive == true) cur.statusMessage else "Idle — pick a server to connect",
+                    activeServer = null,
+                    msaPrompt = cur.msaPrompt.takeIf { standaloneAuthJob?.isActive == true },
+                    stats = PlayerStats(),
+                    chat = emptyList(),
+                    tabSuggestions = emptyList(),
+                    tabStart = 0,
+                    tabLength = 0,
+                    tabQuery = "",
+                    players = emptyList(),
+                    entities = emptyList(),
+                    minimap = MinimapGrid(),
+                    inventory = emptyMap(),
+                    selectedHotbar = 0,
+                    radarPaused = false,
+                    sneaking = false
+                )
+            }
+        }
+
+        if (ctx != null) {
+            syncServiceState(ctx, anyActive || standaloneAuthJob?.isActive == true)
+        }
+    }
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -72,30 +220,50 @@ object PocketCraftController {
         val cfgStore = ConfigStore(ctx)
         store = cfgStore
         val loadedConfig = cfgStore.loadConfig()
-        val defaultAccount = loadedConfig.servers.firstOrNull()?.accountLabel ?: "main-account"
-        val cachedUsername = cfgStore.loadAuthToken(defaultAccount)?.username
+        val defaultAccount = loadedConfig.accounts.firstOrNull()?.label
+            ?: loadedConfig.servers.firstOrNull()?.accountLabel
+            ?: "main-account"
+        val cachedUsername = loadedConfig.accounts.firstOrNull()?.username
+            ?: cfgStore.loadAuthToken(defaultAccount)?.username
         val crashFile = java.io.File(ctx.filesDir, "last_crash.txt")
         val prevCrash = if (crashFile.exists()) {
             val txt = runCatching { crashFile.readText().take(900) }.getOrNull()
             runCatching { crashFile.delete() }
             txt
         } else null
-        val savedLic = cfgStore.loadLicense()
+
         val licClient = LicenseClient(ctx)
         licenseClient = licClient
-        val initialLicense = if (savedLic != null && savedLic.key.isNotBlank()) {
+
+        val initialLicense = if (BuildConfig.OWNER_EDITION) {
             LicenseUiState(
-                licensed = false,
-                key = savedLic.key,
-                serverUrl = savedLic.serverUrl,
-                lifetime = savedLic.lifetime,
-                expiresAtMs = savedLic.expiresAtMs,
-                durationLabel = savedLic.durationLabel,
-                checking = true
+                licensed = true,
+                key = "OWNER-EDITION",
+                serverUrl = LicenseClient.DEFAULT_LICENSE_SERVER,
+                lifetime = true,
+                adFree = true,
+                durationLabel = "Owner Edition",
+                checking = false,
+                error = null
             )
         } else {
-            LicenseUiState()
+            val savedLic = cfgStore.loadLicense()
+            if (savedLic != null && savedLic.key.isNotBlank()) {
+                LicenseUiState(
+                    licensed = false,
+                    key = savedLic.key,
+                    serverUrl = savedLic.serverUrl,
+                    lifetime = savedLic.lifetime,
+                    adFree = savedLic.adFree,
+                    expiresAtMs = savedLic.expiresAtMs,
+                    durationLabel = savedLic.durationLabel,
+                    checking = true
+                )
+            } else {
+                LicenseUiState()
+            }
         }
+
         _uiState.update {
             it.copy(
                 license = initialLicense,
@@ -104,8 +272,12 @@ object PocketCraftController {
                 lastError = prevCrash
             )
         }
-        if (savedLic != null && savedLic.key.isNotBlank()) {
-            activateLicense(savedLic.key, savedLic.serverUrl)
+
+        if (!BuildConfig.OWNER_EDITION) {
+            val savedLic = cfgStore.loadLicense()
+            if (savedLic != null && savedLic.key.isNotBlank()) {
+                activateLicense(savedLic.key, savedLic.serverUrl)
+            }
         }
 
         val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -118,89 +290,25 @@ object PocketCraftController {
             prevHandler?.uncaughtException(thread, throwable)
         }
 
-        val client = MicrosoftAuthClient(cfgStore)
-        authClient = client
-        engine = MinecraftClientEngine(
-            context = ctx,
-            authClient = client,
-            callbacks = object : EngineCallbacks {
-                override fun onStateChanged(state: ConnectionState, message: String, username: String?) {
-                    _uiState.update { cur ->
-                        val isFailure = state == ConnectionState.DISCONNECTED &&
-                            message != "Disconnected" &&
-                            message != "Disconnected by user"
-                        cur.copy(
-                            connectionState = state,
-                            statusMessage = message,
-                            lastError = if (isFailure) message else if (state == ConnectionState.ONLINE) null else cur.lastError,
-                            username = username ?: cur.username,
-                            activeServer = if (state == ConnectionState.DISCONNECTED) null else cur.activeServer,
-                            players = if (state == ConnectionState.DISCONNECTED) emptyList() else cur.players
-                        )
-                    }
-                    syncServiceState(state)
-                }
-
-                override fun onMsaCode(prompt: MsaCodePrompt?) {
-                    _uiState.update { it.copy(msaPrompt = prompt) }
-                }
-
-                override fun onChat(line: ChatLine) {
-                    _uiState.update { cur ->
-                        val updated = (cur.chat + line).takeLast(180)
-                        cur.copy(chat = updated)
-                    }
-                }
-
-                override fun onLog(entry: LogEntry) {
-                    appendLog(entry)
-                }
-
-                override fun onStats(stats: PlayerStats) {
-                    _uiState.update { it.copy(stats = stats) }
-                    PocketCraftService.updateLiveNotification(ctx, _uiState.value)
-                }
-
-                override fun onPlayers(players: List<OnlinePlayer>) {
-                    _uiState.update { it.copy(players = players) }
-                }
-
-                override fun onEntities(entities: List<RadarEntity>) {
-                    _uiState.update { it.copy(entities = entities) }
-                }
-
-                override fun onMinimap(grid: MinimapGrid) {
-                    _uiState.update { it.copy(minimap = grid) }
-                }
-
-                override fun onInventory(slots: Map<Int, InventorySlot>) {
-                    _uiState.update { it.copy(inventory = slots) }
-                }
-
-                override fun onAlert(title: String, message: String) {
-                    PocketCraftService.postAlertNotification(ctx, title, message)
-                }
-            }
-        )
-        engine?.updateCommandLoops(loadedConfig.commandLoops)
+        authClient = MicrosoftAuthClient(cfgStore)
     }
 
-    private fun syncServiceState(state: ConnectionState) {
-        val ctx = appContext ?: return
+    private fun syncServiceState(ctx: Context, keepAlive: Boolean) {
         try {
-            if (state == ConnectionState.AUTHENTICATING || state == ConnectionState.CONNECTING || state == ConnectionState.ONLINE) {
+            if (keepAlive) {
                 val intent = Intent(ctx, PocketCraftService::class.java)
                 ContextCompat.startForegroundService(ctx, intent)
                 PocketCraftService.updateLiveNotification(ctx, _uiState.value)
-            } else if (state == ConnectionState.DISCONNECTED) {
+            } else {
                 ctx.stopService(Intent(ctx, PocketCraftService::class.java))
             }
         } catch (_: Throwable) {
-            // Keep session running in-process if OS restricts foreground start
+            // Keep sessions running in-process if OS restricts foreground start
         }
     }
 
     fun activateLicense(keyInput: String, serverUrlInput: String = LicenseClient.DEFAULT_LICENSE_SERVER) {
+        if (BuildConfig.OWNER_EDITION) return
         val client = licenseClient ?: return
         val cleanKey = keyInput.trim().uppercase()
         val cleanUrl = serverUrlInput.trim().trimEnd('/').ifBlank { LicenseClient.DEFAULT_LICENSE_SERVER }
@@ -264,12 +372,14 @@ object PocketCraftController {
     }
 
     fun openUpgradeScreen() {
+        if (BuildConfig.OWNER_EDITION) return
         _uiState.update { it.copy(freeMode = false) }
     }
 
     fun deactivateLicense() {
+        if (BuildConfig.OWNER_EDITION) return
         heartbeatJob?.cancel()
-        disconnect()
+        disconnectAll()
         store?.clearLicense()
         _uiState.update {
             it.copy(
@@ -280,6 +390,7 @@ object PocketCraftController {
     }
 
     private fun startLicenseHeartbeat() {
+        if (BuildConfig.OWNER_EDITION) return
         heartbeatJob?.cancel()
         heartbeatJob = authScope.launch {
             while (isActive) {
@@ -306,8 +417,7 @@ object PocketCraftController {
                         )
                     }
                 } else if (!res.networkError) {
-                    // Key was revoked or expired by owner — disconnect immediately and lock app!
-                    disconnect()
+                    disconnectAll()
                     store?.clearLicense()
                     _uiState.update {
                         it.copy(
@@ -325,83 +435,278 @@ object PocketCraftController {
     }
 
     fun connect(server: ServerEntry, forceFreshAuth: Boolean = false) {
-        if (appContext == null) return
-        if (!_uiState.value.license.licensed) {
+        val ctx = appContext ?: return
+        val client = authClient ?: return
+        if (!BuildConfig.OWNER_EDITION && !_uiState.value.license.licensed) {
             _uiState.update { it.copy(lastError = "Activate a valid VeltLauncher key to connect.") }
             return
         }
+
+        val key = sessionKeyFor(server)
         val cachedUser = store?.loadAuthToken(server.accountLabel)?.username
-        _uiState.update {
-            it.copy(
-                activeServer = server,
-                chat = emptyList(),
-                players = emptyList(),
-                lastError = null,
-                username = cachedUser ?: it.username
-            )
+        val afkCfg = _uiState.value.config.afk
+        val loopsCfg = _uiState.value.config.commandLoops
+
+        var oldEngine: MinecraftClientEngine? = null
+        lateinit var rec: SessionRecord
+        val eng = MinecraftClientEngine(
+            context = ctx,
+            authClient = client,
+            callbacks = object : EngineCallbacks {
+                override fun onStateChanged(state: ConnectionState, message: String, username: String?) {
+                    synchronized(sessionsLock) {
+                        val isFailure = state == ConnectionState.DISCONNECTED &&
+                            message != "Disconnected" &&
+                            message != "Disconnected by user"
+                        rec.connectionState = state
+                        rec.statusMessage = message
+                        if (isFailure) rec.lastError = message
+                        else if (state == ConnectionState.ONLINE) rec.lastError = null
+                        if (username != null) {
+                            rec.username = username
+                            upsertSavedAccount(rec.server.accountLabel, rec.server.edition, username)
+                        }
+                        if (state == ConnectionState.DISCONNECTED) {
+                            rec.players = emptyList()
+                            rec.msaPrompt = null
+                        }
+                        publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onMsaCode(prompt: MsaCodePrompt?) {
+                    synchronized(sessionsLock) {
+                        rec.msaPrompt = prompt
+                        publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onChat(line: ChatLine) {
+                    synchronized(sessionsLock) {
+                        rec.chat = (rec.chat + line).takeLast(180)
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onLog(entry: LogEntry) {
+                    appendLog(entry.copy(message = "[${rec.server.accountLabel}] ${entry.message}"))
+                }
+
+                override fun onStats(stats: PlayerStats) {
+                    synchronized(sessionsLock) {
+                        rec.stats = stats
+                        if (activeSessionId == rec.id) {
+                            publishStateLocked(ctx)
+                        } else {
+                            PocketCraftService.updateLiveNotification(ctx, _uiState.value)
+                        }
+                    }
+                }
+
+                override fun onPlayers(players: List<OnlinePlayer>) {
+                    synchronized(sessionsLock) {
+                        rec.players = players
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onEntities(entities: List<RadarEntity>) {
+                    synchronized(sessionsLock) {
+                        rec.entities = entities
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onMinimap(grid: MinimapGrid) {
+                    synchronized(sessionsLock) {
+                        rec.minimap = grid
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onInventory(slots: Map<Int, InventorySlot>) {
+                    synchronized(sessionsLock) {
+                        rec.inventory = slots
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onAlert(title: String, message: String) {
+                    PocketCraftService.postAlertNotification(ctx, "[${rec.server.accountLabel}] $title", message)
+                }
+
+                override fun onTabSuggestions(query: String, start: Int, length: Int, suggestions: List<String>) {
+                    synchronized(sessionsLock) {
+                        rec.tabQuery = query
+                        rec.tabStart = start
+                        rec.tabLength = length
+                        rec.tabSuggestions = suggestions
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+            }
+        )
+
+        rec = SessionRecord(
+            id = key,
+            server = server,
+            engine = eng,
+            connectionState = ConnectionState.CONNECTING,
+            statusMessage = "Connecting ${server.accountLabel} to ${server.host}:${server.port}...",
+            username = cachedUser ?: server.accountLabel
+        )
+
+        synchronized(sessionsLock) {
+            oldEngine = sessions.remove(key)?.engine
+            sessions[key] = rec
+            activeSessionId = key
+            publishStateLocked(ctx)
         }
-        engine?.updateCommandLoops(_uiState.value.config.commandLoops)
-        engine?.connect(server, _uiState.value.config.afk, forceFreshAuth = forceFreshAuth)
+
+        runCatching { oldEngine?.disconnect("Restarting session...") }
+        eng.updateCommandLoops(loopsCfg)
+        eng.connect(server, afkCfg, forceFreshAuth = forceFreshAuth)
     }
 
-    fun signInAccount(accountLabel: String = "main-account", forceFresh: Boolean = false) {
+    fun connectAccountToServer(accountLabel: String, server: ServerEntry) {
+        connect(server.copy(accountLabel = accountLabel.trim().ifBlank { server.accountLabel }))
+    }
+
+    fun selectSession(sessionId: String) {
+        synchronized(sessionsLock) {
+            if (sessions.containsKey(sessionId)) {
+                activeSessionId = sessionId
+                publishStateLocked()
+            }
+        }
+    }
+
+    fun disconnectSession(sessionId: String) {
+        val removedEngine: MinecraftClientEngine?
+        synchronized(sessionsLock) {
+            removedEngine = sessions.remove(sessionId)?.engine
+            if (activeSessionId == sessionId) {
+                activeSessionId = sessions.keys.firstOrNull()
+            }
+            publishStateLocked()
+        }
+        runCatching { removedEngine?.disconnect("Disconnected by user") }
+    }
+
+    fun disconnectAll() {
+        standaloneAuthJob?.cancel()
+        val engines: List<MinecraftClientEngine>
+        synchronized(sessionsLock) {
+            engines = sessions.values.map { it.engine }
+            sessions.clear()
+            activeSessionId = null
+            publishStateLocked()
+        }
+        engines.forEach { runCatching { it.disconnect("Disconnected by user") } }
+        _uiState.update { it.copy(msaPrompt = null, connectionState = ConnectionState.DISCONNECTED, statusMessage = "Idle — pick a server to connect") }
+    }
+
+    fun disconnect() {
+        if (standaloneAuthJob?.isActive == true) {
+            standaloneAuthJob?.cancel()
+            _uiState.update { it.copy(msaPrompt = null, connectionState = ConnectionState.DISCONNECTED, statusMessage = "Sign-in cancelled") }
+            val anyLive = synchronized(sessionsLock) { sessions.isNotEmpty() }
+            appContext?.let { syncServiceState(it, anyLive) }
+            return
+        }
+        val curId = synchronized(sessionsLock) { activeSessionId }
+        if (curId != null) {
+            disconnectSession(curId)
+        } else {
+            _uiState.update { it.copy(msaPrompt = null) }
+        }
+    }
+
+    fun signInAccount(accountLabel: String = "main-account", edition: ServerEdition = ServerEdition.JAVA, forceFresh: Boolean = false) {
         val client = authClient ?: return
+        val cleanLabel = accountLabel.trim().ifBlank { "main-account" }
+        if (forceFresh) store?.clearAuthToken(cleanLabel)
         standaloneAuthJob?.cancel()
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.AUTHENTICATING,
-                statusMessage = "Starting Microsoft sign-in...",
+                statusMessage = "Starting Microsoft sign-in for $cleanLabel...",
                 lastError = null
             )
         }
-        syncServiceState(ConnectionState.AUTHENTICATING)
+        appContext?.let { syncServiceState(it, true) }
         standaloneAuthJob = authScope.launch {
             try {
                 val auth = client.authenticate(
-                    accountLabel = accountLabel,
+                    accountLabel = cleanLabel,
                     forceRefresh = forceFresh,
                     onDeviceCode = { code ->
                         _uiState.update {
                             it.copy(
                                 msaPrompt = code,
-                                statusMessage = "Approve Microsoft code ${code.userCode}"
+                                statusMessage = "Approve Microsoft code ${code.userCode} ($cleanLabel)"
                             )
                         }
                     }
                 )
+                upsertSavedAccount(cleanLabel, edition, auth.username)
+                val anyLive = synchronized(sessionsLock) { sessions.isNotEmpty() }
                 _uiState.update {
                     it.copy(
                         msaPrompt = null,
                         username = auth.username,
-                        connectionState = ConnectionState.DISCONNECTED,
-                        statusMessage = "Signed in as ${auth.username}",
+                        connectionState = if (anyLive) it.connectionState else ConnectionState.DISCONNECTED,
+                        statusMessage = "Signed in as ${auth.username} ($cleanLabel)",
                         lastError = null
                     )
                 }
-                syncServiceState(ConnectionState.DISCONNECTED)
+                appContext?.let { syncServiceState(it, anyLive) }
             } catch (e: Throwable) {
                 val msg = e.message ?: e.javaClass.simpleName
+                val anyLive = synchronized(sessionsLock) { sessions.isNotEmpty() }
                 _uiState.update {
                     it.copy(
                         msaPrompt = null,
-                        connectionState = ConnectionState.DISCONNECTED,
+                        connectionState = if (anyLive) it.connectionState else ConnectionState.DISCONNECTED,
                         statusMessage = msg,
                         lastError = msg
                     )
                 }
-                syncServiceState(ConnectionState.DISCONNECTED)
+                appContext?.let { syncServiceState(it, anyLive) }
             }
         }
     }
 
-    fun signOutAccount(accountLabel: String = "main-account") {
-        standaloneAuthJob?.cancel()
-        disconnect()
-        store?.clearAuthToken(accountLabel)
-        _uiState.update { it.copy(username = null, lastError = null, statusMessage = "Signed out of Microsoft account") }
+    fun signOutAccount(accountLabel: String = "main-account", edition: ServerEdition? = null) {
+        val cleanLabel = accountLabel.trim().ifBlank { "main-account" }
+        store?.clearAuthToken(cleanLabel)
+        val cur = _uiState.value.config
+        val nextAccounts = cur.accounts.filterNot {
+            it.label.equals(cleanLabel, ignoreCase = true) && (edition == null || it.edition == edition)
+        }
+        val nextCfg = cur.copy(accounts = nextAccounts)
+        store?.saveConfig(nextCfg)
+        val matchingSessionIds = synchronized(sessionsLock) {
+            sessions.values.filter {
+                it.server.accountLabel.equals(cleanLabel, ignoreCase = true) &&
+                    (edition == null || it.server.edition == edition)
+            }.map { it.id }
+        }
+        matchingSessionIds.forEach { disconnectSession(it) }
+        _uiState.update {
+            it.copy(
+                config = nextCfg,
+                username = nextAccounts.firstOrNull()?.username,
+                lastError = null,
+                statusMessage = "Signed out $cleanLabel"
+            )
+        }
     }
 
     fun clearLastError() {
+        synchronized(sessionsLock) {
+            activeSessionLocked()?.lastError = null
+        }
         _uiState.update { it.copy(lastError = null) }
     }
 
@@ -416,47 +721,71 @@ object PocketCraftController {
     }
 
     fun refreshMsaCode() {
-        val srv = _uiState.value.activeServer
+        val srv = synchronized(sessionsLock) { activeSessionLocked()?.server }
         if (srv != null) {
             store?.clearAuthToken(srv.accountLabel)
             connect(srv, forceFreshAuth = true)
         } else {
-            store?.clearAuthToken("main-account")
-            signInAccount("main-account", forceFresh = true)
+            val acc = _uiState.value.config.accounts.firstOrNull()
+            val lbl = acc?.label ?: "main-account"
+            store?.clearAuthToken(lbl)
+            signInAccount(lbl, acc?.edition ?: ServerEdition.JAVA, forceFresh = true)
         }
     }
 
-    fun disconnect() {
-        standaloneAuthJob?.cancel()
-        _uiState.update { it.copy(msaPrompt = null) }
-        engine?.disconnect("Disconnected by user")
+    fun requestTabComplete(input: String) {
+        currentEngine()?.requestTabComplete(input)
     }
 
-    fun sendChat(message: String) = engine?.sendChat(message)
-    fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) = engine?.moveStep(forward, strafe, jump)
-    fun turn(deltaYaw: Float, deltaPitch: Float) = engine?.turn(deltaYaw, deltaPitch)
-    fun swingArm() = engine?.swingArm()
-    fun useItem() = engine?.useItem()
-    fun dropItem(fullStack: Boolean = false) = engine?.dropItem(fullStack)
-    fun swapHands() = engine?.swapHands()
-    fun respawn() = engine?.respawn()
+    fun clearTabSuggestions() {
+        synchronized(sessionsLock) {
+            activeSessionLocked()?.let {
+                it.tabSuggestions = emptyList()
+                it.tabQuery = ""
+                it.tabStart = 0
+                it.tabLength = 0
+            }
+        }
+        _uiState.update { it.copy(tabSuggestions = emptyList(), tabQuery = "", tabStart = 0, tabLength = 0) }
+    }
+
+    fun sendChat(message: String) = currentEngine()?.sendChat(message)
+    fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) = currentEngine()?.moveStep(forward, strafe, jump)
+    fun turn(deltaYaw: Float, deltaPitch: Float) = currentEngine()?.turn(deltaYaw, deltaPitch)
+    fun swingArm() = currentEngine()?.swingArm()
+    fun useItem() = currentEngine()?.useItem()
+    fun dropItem(fullStack: Boolean = false) = currentEngine()?.dropItem(fullStack)
+    fun swapHands() = currentEngine()?.swapHands()
+    fun respawn() = currentEngine()?.respawn()
 
     fun toggleSneak() {
-        val next = !_uiState.value.sneaking
-        _uiState.update { it.copy(sneaking = next) }
-        engine?.setSneaking(next)
+        synchronized(sessionsLock) {
+            val rec = activeSessionLocked() ?: return
+            val next = !rec.sneaking
+            rec.sneaking = next
+            rec.engine.setSneaking(next)
+            publishStateLocked()
+        }
     }
 
     fun selectHotbar(slot: Int) {
         val clamped = slot.coerceIn(0, 8)
-        _uiState.update { it.copy(selectedHotbar = clamped) }
-        engine?.selectHotbar(clamped)
+        synchronized(sessionsLock) {
+            val rec = activeSessionLocked() ?: return
+            rec.selectedHotbar = clamped
+            rec.engine.selectHotbar(clamped)
+            publishStateLocked()
+        }
     }
 
     fun toggleRadarPaused() {
-        val next = !_uiState.value.radarPaused
-        _uiState.update { it.copy(radarPaused = next) }
-        engine?.setRadarPaused(next)
+        synchronized(sessionsLock) {
+            val rec = activeSessionLocked() ?: return
+            val next = !rec.radarPaused
+            rec.radarPaused = next
+            rec.engine.setRadarPaused(next)
+            publishStateLocked()
+        }
     }
 
     fun saveServer(entry: ServerEntry) {
@@ -499,7 +828,7 @@ object PocketCraftController {
         val nextCfg = cur.copy(commandLoops = nextLoops)
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
-        engine?.updateCommandLoops(nextLoops)
+        synchronized(sessionsLock) { sessions.values.forEach { it.engine.updateCommandLoops(nextLoops) } }
     }
 
     fun toggleCommandLoop(id: String, enabled: Boolean) {
@@ -508,7 +837,7 @@ object PocketCraftController {
         val nextCfg = cur.copy(commandLoops = nextLoops)
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
-        engine?.updateCommandLoops(nextLoops)
+        synchronized(sessionsLock) { sessions.values.forEach { it.engine.updateCommandLoops(nextLoops) } }
     }
 
     fun deleteCommandLoop(id: String) {
@@ -517,7 +846,7 @@ object PocketCraftController {
         val nextCfg = cur.copy(commandLoops = nextLoops)
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
-        engine?.updateCommandLoops(nextLoops)
+        synchronized(sessionsLock) { sessions.values.forEach { it.engine.updateCommandLoops(nextLoops) } }
     }
 
     fun updateAfk(transform: (AfkSettings) -> AfkSettings) {
@@ -526,7 +855,7 @@ object PocketCraftController {
         val nextCfg = cur.copy(afk = nextAfk)
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
-        engine?.updateAfkSettings(nextAfk)
+        synchronized(sessionsLock) { sessions.values.forEach { it.engine.updateAfkSettings(nextAfk) } }
     }
 }
 
@@ -544,7 +873,7 @@ class PocketCraftService : Service() {
                 nm.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_LIVE,
-                        "Active AFK Session",
+                        "Active Session",
                         NotificationManager.IMPORTANCE_LOW
                     ).apply {
                         description = "Keeps VeltLauncher connected 24/7 in the background"
@@ -555,7 +884,7 @@ class PocketCraftService : Service() {
                 nm.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ALERTS,
-                        "AFK Safety & Keyword Alerts",
+                        "Safety & Keyword Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
                         description = "Low-HP Auto-Disconnect and Chat Keyword Alerts"
@@ -579,11 +908,17 @@ class PocketCraftService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val title = state.activeServer?.name ?: "VeltLauncher"
-            val body = if (state.connectionState == ConnectionState.ONLINE) {
-                "Online · HP ${state.stats.health.toInt()}/20 · Food ${state.stats.food}/20"
-            } else {
-                state.statusMessage
+            val liveCount = state.sessions.size
+            val onlineCount = state.sessions.count { it.connectionState == ConnectionState.ONLINE }
+            val title = when {
+                liveCount > 1 -> "VeltLauncher · $onlineCount/$liveCount accounts online"
+                else -> state.activeServer?.name ?: "VeltLauncher"
+            }
+            val body = when {
+                liveCount > 1 -> state.sessions.joinToString(" · ") { it.username ?: it.server.accountLabel }.take(80)
+                state.connectionState == ConnectionState.ONLINE ->
+                    "Online · HP ${state.stats.health.toInt()}/20 · Food ${state.stats.food}/20"
+                else -> state.statusMessage
             }
 
             return NotificationCompat.Builder(context, CHANNEL_LIVE)
@@ -593,12 +928,12 @@ class PocketCraftService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openIntent)
-                .addAction(0, "Disconnect", disconnectIntent)
+                .addAction(0, if (liveCount > 1) "Disconnect All" else "Disconnect", disconnectIntent)
                 .build()
         }
 
         fun updateLiveNotification(context: Context, state: PocketCraftUiState) {
-            if (state.connectionState == ConnectionState.DISCONNECTED) return
+            if (state.sessions.isEmpty() && state.connectionState == ConnectionState.DISCONNECTED) return
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             nm.notify(NOTIF_ID_LIVE, buildLiveNotification(context, state))
         }
@@ -629,7 +964,7 @@ class PocketCraftService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_DISCONNECT) {
-            PocketCraftController.disconnect()
+            PocketCraftController.disconnectAll()
             stopSelf()
             return START_NOT_STICKY
         }

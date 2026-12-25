@@ -186,9 +186,13 @@
             </button>
           </div>
 
+          <!-- Tab Autocomplete Chips -->
+          <div id="chat-tab-suggestions" class="chat-tab-suggestions hidden" role="listbox" aria-label="Command suggestions"></div>
+
           <!-- Pill Input Bar -->
           <form id="chat-form" class="chat-input-pill glass-panel" autocomplete="off">
             <input id="chat-input" type="text" placeholder="Message or /command..." maxlength="256" aria-label="Chat message">
+            <button id="btn-chat-tab" type="button" class="chip-btn pressable" style="width:auto;padding:0 10px;font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;letter-spacing:0.4px;" aria-label="Tab autocomplete">TAB</button>
             <button type="submit" class="send-btn pressable" aria-label="Send message">
               <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
             </button>

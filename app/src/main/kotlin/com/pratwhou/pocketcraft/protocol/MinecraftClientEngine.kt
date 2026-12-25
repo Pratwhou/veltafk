@@ -1,6 +1,7 @@
 package com.pratwhou.pocketcraft.protocol
 
 import android.content.Context
+import com.pratwhou.pocketcraft.BuildConfig
 import com.pratwhou.pocketcraft.auth.MicrosoftAuthClient
 import com.pratwhou.pocketcraft.model.AfkSettings
 import com.pratwhou.pocketcraft.model.ChatLine
@@ -50,6 +51,9 @@ import org.geysermc.mcprotocollib.protocol.codec.MinecraftTypes
 import org.geysermc.mcprotocollib.protocol.data.game.ClientCommand
 import org.geysermc.mcprotocollib.protocol.data.game.PlayerListEntryAction
 import org.geysermc.mcprotocollib.protocol.data.game.ResourcePackStatus
+import org.geysermc.mcprotocollib.protocol.data.game.command.CommandNode
+import org.geysermc.mcprotocollib.protocol.data.game.command.CommandParser
+import org.geysermc.mcprotocollib.protocol.data.game.command.CommandType
 import org.geysermc.mcprotocollib.protocol.data.game.entity.`object`.Direction
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.HandPreference
@@ -71,6 +75,8 @@ import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.Clie
 import org.geysermc.mcprotocollib.protocol.packet.configuration.serverbound.ServerboundSelectKnownPacks
 import org.geysermc.mcprotocollib.protocol.packet.cookie.clientbound.ClientboundCookieRequestPacket
 import org.geysermc.mcprotocollib.protocol.packet.cookie.serverbound.ServerboundCookieResponsePacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundCommandSuggestionsPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundCommandsPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundLoginPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerChatPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundPlayerInfoRemovePacket
@@ -91,6 +97,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.Serverbound
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundClientCommandPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundClientTickEndPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundCommandSuggestionPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundPlayerLoadedPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundChunkBatchReceivedPacket
@@ -106,6 +113,7 @@ import java.util.BitSet
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -121,6 +129,7 @@ interface EngineCallbacks {
     fun onMinimap(grid: MinimapGrid)
     fun onInventory(slots: Map<Int, InventorySlot>)
     fun onAlert(title: String, message: String)
+    fun onTabSuggestions(query: String, start: Int, length: Int, suggestions: List<String>)
 }
 
 class MinecraftClientEngine(
@@ -163,6 +172,14 @@ class MinecraftClientEngine(
     private val loopJobs = mutableListOf<Job>()
     private var antiAfkSign = 1f
     @Volatile private var sentPlayerLoaded = false
+    @Volatile private var commandNodes: Array<CommandNode> = emptyArray()
+    @Volatile private var rootCommandIndex: Int = 0
+    private val tabTxCounter = AtomicInteger(1)
+    @Volatile private var lastTabTxId: Int = 0
+    @Volatile private var lastTabQuery: String = ""
+    @Volatile private var lastLocalTabMatches: List<String> = emptyList()
+    @Volatile private var currentUsername: String = ""
+    @Volatile private var lastAutoWelcomeMs: Long = 0L
     private val srvHttp = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
@@ -274,8 +291,12 @@ class MinecraftClientEngine(
         entities.clear()
         tabPlayers.clear()
         chunkSurfaces.clear()
+        commandNodes = emptyArray()
+        rootCommandIndex = 0
+        lastLocalTabMatches = emptyList()
         callbacks.onPlayers(emptyList())
         callbacks.onMinimap(MinimapGrid())
+        callbacks.onTabSuggestions("", 0, 0, emptyList())
         inventory.clear()
         stats = PlayerStats()
 
@@ -301,6 +322,7 @@ class MinecraftClientEngine(
                 )
                 callbacks.onMsaCode(null)
                 sentPlayerLoaded = false
+                currentUsername = auth.username
                 log("AUTH", "Authenticated as ${auth.username} (${auth.uuid})")
 
                 val (resolvedHost, resolvedPort) = resolveMinecraftSrv(server.host, server.port)
@@ -501,6 +523,7 @@ class MinecraftClientEngine(
             }
 
             is ClientboundLoginPacket -> {
+                currentUsername = username
                 log("PKT", "ClientboundLoginPacket received — sending client settings")
                 try {
                     sess.send(
@@ -522,6 +545,31 @@ class MinecraftClientEngine(
                 callbacks.onStateChanged(ConnectionState.ONLINE, "Connected as $username", username)
                 callbacks.onChat(ChatLine(plain = "Joined server as $username", isSystem = true))
                 startLoops()
+            }
+
+            is ClientboundCommandsPacket -> {
+                commandNodes = packet.nodes ?: emptyArray()
+                rootCommandIndex = packet.firstNodeIndex
+                log("PKT", "Loaded command tree (${commandNodes.size} nodes) for TAB autocomplete")
+            }
+
+            is ClientboundCommandSuggestionsPacket -> {
+                if (packet.transactionId == lastTabTxId) {
+                    val serverMatches = packet.matches?.filterNotNull().orEmpty()
+                    val merged = LinkedHashSet<String>()
+                    serverMatches.forEach { merged.add(it) }
+                    lastLocalTabMatches.forEach { candidate ->
+                        if (merged.none { it.equals(candidate, ignoreCase = true) }) {
+                            merged.add(candidate)
+                        }
+                    }
+                    callbacks.onTabSuggestions(
+                        lastTabQuery,
+                        packet.start,
+                        packet.length,
+                        merged.take(24)
+                    )
+                }
             }
 
             is ClientboundChunkBatchFinishedPacket -> {
@@ -724,6 +772,163 @@ class MinecraftClientEngine(
         if (hit != null) {
             callbacks.onAlert("Keyword Alert: $hit", plain.take(120))
         }
+
+        if (BuildConfig.OWNER_EDITION && afkSettings.autoWelcome) {
+            val lower = plain.lowercase()
+            val mentionsSelf = currentUsername.isNotBlank() && plain.contains(currentUsername, ignoreCase = true)
+            if (!lower.contains("/welcome") && !mentionsSelf && AUTO_WELCOME_REGEX.containsMatchIn(plain)) {
+                val now = System.currentTimeMillis()
+                if (now - lastAutoWelcomeMs >= 6_000L) {
+                    lastAutoWelcomeMs = now
+                    scope.launch {
+                        delay(550L)
+                        if (session?.isConnected == true) {
+                            sendChat("/welcome")
+                            log("AUTO", "Auto-Welcome triggered -> /welcome")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestTabComplete(input: String) {
+        if (bedrockEngine.isConnected) {
+            bedrockEngine.requestTabComplete(input)
+            return
+        }
+        val query = input
+        val onlineNames = tabPlayers.values.map { it.name }.filter { it.isNotBlank() }.distinct()
+        val nodes = commandNodes
+        val localResult = if (query.startsWith("/")) {
+            computeLocalCommandSuggestions(query, nodes, rootCommandIndex, onlineNames)
+        } else {
+            val lastSpace = query.lastIndexOf(' ')
+            val start = lastSpace + 1
+            val prefix = query.substring(start)
+            val matches = onlineNames
+                .filter { prefix.isEmpty() || it.startsWith(prefix, ignoreCase = true) }
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                .take(24)
+            Triple(start, prefix.length, matches)
+        }
+
+        lastTabQuery = query
+        lastLocalTabMatches = localResult.third
+        callbacks.onTabSuggestions(query, localResult.first, localResult.second, localResult.third)
+
+        val sess = session
+        if (query.startsWith("/") && sess?.isConnected == true) {
+            val txId = tabTxCounter.getAndIncrement()
+            lastTabTxId = txId
+            scope.launch {
+                try {
+                    sess.send(ServerboundCommandSuggestionPacket(txId, query))
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun computeLocalCommandSuggestions(
+        query: String,
+        nodes: Array<CommandNode>,
+        rootIdx: Int,
+        onlineNames: List<String>
+    ): Triple<Int, Int, List<String>> {
+        val afterSlash = query.removePrefix("/")
+        val parts = afterSlash.split(' ')
+        val completedTokens = if (parts.size > 1) parts.dropLast(1) else emptyList()
+        val prefix = parts.lastOrNull().orEmpty()
+        val start = query.length - prefix.length
+        val length = prefix.length
+
+        if (nodes.isEmpty() || rootIdx !in nodes.indices) {
+            val fallback = onlineNames
+                .filter { completedTokens.isNotEmpty() && (prefix.isEmpty() || it.startsWith(prefix, ignoreCase = true)) }
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                .take(24)
+            return Triple(start, length, fallback)
+        }
+
+        var frontier = setOf(resolveNodeIndex(nodes, rootIdx))
+        for (tok in completedTokens) {
+            if (tok.isEmpty()) continue
+            val next = mutableSetOf<Int>()
+            for (idx in frontier) {
+                val node = nodes.getOrNull(idx) ?: continue
+                var matchedLiteral = false
+                for (childIdx in node.childIndices ?: IntArray(0)) {
+                    val child = nodes.getOrNull(childIdx) ?: continue
+                    if (child.type == CommandType.LITERAL && tok.equals(child.name, ignoreCase = true)) {
+                        next.add(resolveNodeIndex(nodes, childIdx))
+                        matchedLiteral = true
+                    }
+                }
+                if (!matchedLiteral) {
+                    for (childIdx in node.childIndices ?: IntArray(0)) {
+                        val child = nodes.getOrNull(childIdx) ?: continue
+                        if (child.type == CommandType.ARGUMENT) {
+                            next.add(resolveNodeIndex(nodes, childIdx))
+                        }
+                    }
+                }
+            }
+            frontier = next
+            if (frontier.isEmpty()) break
+        }
+
+        val literals = LinkedHashSet<String>()
+        var wantsPlayers = false
+        for (idx in frontier) {
+            val node = nodes.getOrNull(idx) ?: continue
+            for (childIdx in node.childIndices ?: IntArray(0)) {
+                val child = nodes.getOrNull(childIdx) ?: continue
+                when (child.type) {
+                    CommandType.LITERAL -> {
+                        val nm = child.name ?: continue
+                        if (prefix.isEmpty() || nm.startsWith(prefix, ignoreCase = true)) {
+                            literals.add(nm)
+                        }
+                    }
+                    CommandType.ARGUMENT -> {
+                        val parser = child.parser
+                        if (parser == CommandParser.ENTITY || parser == CommandParser.GAME_PROFILE || parser == CommandParser.SCORE_HOLDER || parser == CommandParser.STRING) {
+                            wantsPlayers = true
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        val combined = LinkedHashSet<String>()
+        literals.sortedWith(String.CASE_INSENSITIVE_ORDER).forEach { combined.add(it) }
+        if (completedTokens.isNotEmpty() && (wantsPlayers || literals.isEmpty())) {
+            onlineNames
+                .filter { prefix.isEmpty() || it.startsWith(prefix, ignoreCase = true) }
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                .forEach { combined.add(it) }
+        }
+        return Triple(start, length, combined.take(24))
+    }
+
+    private fun resolveNodeIndex(nodes: Array<CommandNode>, idx: Int): Int {
+        var cur = idx
+        repeat(6) {
+            val node = nodes.getOrNull(cur) ?: return cur
+            val redir = node.redirectIndex
+            if (redir != null && redir.isPresent && redir.asInt in nodes.indices) {
+                cur = redir.asInt
+            } else {
+                return cur
+            }
+        }
+        return cur
+    }
+
+    companion object {
+        private val AUTO_WELCOME_REGEX = Regex("\\bwelcome\\b", RegexOption.IGNORE_CASE)
     }
 
     private fun checkLowHp() {

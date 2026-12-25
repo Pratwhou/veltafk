@@ -24,10 +24,19 @@ data class AfkSettings(
     val autoReconnect: Boolean = true,
     val reconnectDelaySec: Int = 10,
     val antiAfk: Boolean = false,
+    val autoEat: Boolean = true,
+    val autoWelcome: Boolean = true,
     val lowHpDisconnect: Boolean = false,
     val lowHpThreshold: Int = 6,
     val keywordAlert: Boolean = false,
     val keywords: List<String> = listOf("admin", "mod", "whisper")
+)
+
+@Serializable
+data class SavedAccount(
+    val label: String,
+    val edition: ServerEdition = ServerEdition.JAVA,
+    val username: String? = null
 )
 
 @Serializable
@@ -40,6 +49,7 @@ data class CommandLoop(
 
 @Serializable
 data class AppConfig(
+    val accounts: List<SavedAccount> = emptyList(),
     val servers: List<ServerEntry> = listOf(
         ServerEntry(
             id = "sample-smp",
@@ -160,10 +170,24 @@ data class LicenseUiState(
     val error: String? = null
 )
 
+data class SessionSummary(
+    val id: String,
+    val server: ServerEntry,
+    val connectionState: ConnectionState,
+    val statusMessage: String,
+    val username: String?,
+    val health: Float = 20f,
+    val food: Int = 20,
+    val pingMs: Int? = null,
+    val selected: Boolean = false
+)
+
 data class PocketCraftUiState(
     val license: LicenseUiState = LicenseUiState(),
     val freeMode: Boolean = false,
     val config: AppConfig = AppConfig(),
+    val activeSessionId: String? = null,
+    val sessions: List<SessionSummary> = emptyList(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val statusMessage: String = "Idle — pick a server to connect",
     val lastError: String? = null,
@@ -172,6 +196,10 @@ data class PocketCraftUiState(
     val msaPrompt: MsaCodePrompt? = null,
     val stats: PlayerStats = PlayerStats(),
     val chat: List<ChatLine> = emptyList(),
+    val tabSuggestions: List<String> = emptyList(),
+    val tabStart: Int = 0,
+    val tabLength: Int = 0,
+    val tabQuery: String = "",
     val logs: List<LogEntry> = emptyList(),
     val players: List<OnlinePlayer> = emptyList(),
     val entities: List<RadarEntity> = emptyList(),

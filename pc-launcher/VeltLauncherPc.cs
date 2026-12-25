@@ -14,7 +14,13 @@ namespace VeltLauncherPc
 {
     internal static class Program
     {
-        private const string AppVersion = "1.5.2";
+#if OWNER_EDITION
+        private const string AppVersion = "1.6.0-owner";
+        private const bool IsOwnerEdition = true;
+#else
+        private const string AppVersion = "1.6.0";
+        private const bool IsOwnerEdition = false;
+#endif
         private const string NodeVersion = "v22.14.0";
         private const string NodeZipUrl = "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip";
         private const int ServerPort = 3000;
@@ -56,7 +62,7 @@ namespace VeltLauncherPc
 
                 _tray = new NotifyIcon
                 {
-                    Text = "VeltLauncher PC v" + AppVersion,
+                    Text = IsOwnerEdition ? "VeltLauncher PC v1.6.0 (Owner)" : "VeltLauncher PC v1.6.0",
                     Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application,
                     ContextMenuStrip = menu,
                     Visible = true
@@ -294,6 +300,10 @@ namespace VeltLauncherPc
                     CreateNoWindow = true
                 };
                 psi.EnvironmentVariables["PORT"] = ServerPort.ToString();
+                if (IsOwnerEdition)
+                {
+                    psi.EnvironmentVariables["VELT_OWNER_EDITION"] = "1";
+                }
                 string curPath = Environment.GetEnvironmentVariable("PATH") ?? "";
                 if (!string.IsNullOrEmpty(nodeDir))
                 {

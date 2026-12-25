@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pratwhou.pocketcraft.BuildConfig
 import com.pratwhou.pocketcraft.model.ConnectionState
 import com.pratwhou.pocketcraft.model.MsaCodePrompt
 import com.pratwhou.pocketcraft.model.PocketCraftUiState
@@ -155,7 +157,7 @@ fun PocketCraftApp() {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (!state.license.licensed) {
+        if (!BuildConfig.OWNER_EDITION && !state.license.licensed) {
             LicenseActivationScreen(state = state)
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -178,7 +180,7 @@ fun PocketCraftApp() {
                     }
                 }
 
-                if (!state.license.adFree) {
+                if (!BuildConfig.OWNER_EDITION && !state.license.adFree) {
                     AdMobBannerBar(onRemoveAds = {
                         runCatching {
                             context.startActivity(
@@ -415,6 +417,80 @@ private fun TopBar(
                 )
             }
         }
+        if (state.sessions.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Surface1)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                state.sessions.forEach { sess ->
+                    val sDot = when (sess.connectionState) {
+                        ConnectionState.ONLINE -> SignalOnline
+                        ConnectionState.DISCONNECTED -> InkMuted
+                        else -> WarmAmber
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { PocketCraftController.selectSession(sess.id) },
+                        color = if (sess.selected) WarmAmberBg else Surface2,
+                        border = BorderStroke(1.dp, if (sess.selected) WarmAmber else HairlineStrong),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(sDot)
+                            )
+                            Text(
+                                text = "${sess.username ?: sess.server.accountLabel} · ${sess.server.name}",
+                                color = if (sess.selected) WarmAmber else InkPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (sess.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Disconnect account",
+                                tint = InkMuted,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clickable { PocketCraftController.disconnectSession(sess.id) }
+                            )
+                        }
+                    }
+                }
+                if (state.sessions.size > 1) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { PocketCraftController.disconnectAll() },
+                        color = DangerBg,
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = "Leave All (${state.sessions.size})",
+                            color = DangerInk,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
         HorizontalDivider(thickness = 1.dp, color = Hairline)
     }
 }
@@ -526,50 +602,143 @@ private fun ConnectTab(state: PocketCraftUiState) {
             }
         }
 
-        // Microsoft Account Row
+        // Multi-Account Microsoft Sign-In Manager
+        SectionHeader(
+            title = "MICROSOFT ACCOUNTS",
+            trailing = if (state.config.accounts.isEmpty()) "Multi-Account" else "${state.config.accounts.size} saved"
+        )
         Panel {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "MICROSOFT ACCOUNT",
-                        color = InkMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Sign in multiple official Microsoft accounts and run them simultaneously.",
+                    color = InkSecondary,
+                    fontSize = 11.5.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FlatInput(
+                        modifier = Modifier.weight(1f),
+                        value = accountLabel,
+                        onValueChange = { accountLabel = it },
+                        label = "Account Tag",
+                        placeholder = "main, alt-1, alt-2"
                     )
-                    Text(
-                        text = state.username ?: "Sign in when you connect",
-                        color = if (state.username != null) InkPrimary else InkSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (state.username != null) {
-                    TextButton(
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        onClick = {
-                            PocketCraftController.signOutAccount(accountLabel.ifBlank { "main-account" })
-                        }
-                    ) {
-                        Text("Sign Out", color = DangerInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                } else {
                     Button(
                         onClick = {
-                            PocketCraftController.signInAccount(accountLabel.ifBlank { "main-account" })
+                            val tag = accountLabel.trim().ifEmpty { "main-account" }
+                            PocketCraftController.signInAccount(tag, edition)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ActionFill, contentColor = ActionInk),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(7.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Sign In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("+ Sign In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
+                }
+
+                if (state.config.accounts.isNotEmpty()) {
+                    HorizontalDivider(thickness = 1.dp, color = Hairline)
+                    state.config.accounts.forEach { acc ->
+                        val matchingServer = state.config.servers.firstOrNull { it.edition == acc.edition }
+                            ?: state.config.servers.firstOrNull()
+                        val isAccLive = state.sessions.any {
+                            it.server.accountLabel.equals(acc.label, ignoreCase = true) &&
+                                it.server.edition == acc.edition &&
+                                it.connectionState != ConnectionState.DISCONNECTED
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                EditionTag(acc.edition)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = acc.username ?: acc.label,
+                                        color = InkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Tag: ${acc.label}",
+                                        color = InkMuted,
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (matchingServer != null) {
+                                    Button(
+                                        onClick = {
+                                            if (isAccLive) {
+                                                state.sessions.firstOrNull {
+                                                    it.server.accountLabel.equals(acc.label, ignoreCase = true) &&
+                                                        it.server.edition == acc.edition
+                                                }?.let { PocketCraftController.disconnectSession(it.id) }
+                                            } else {
+                                                PocketCraftController.connectAccountToServer(acc.label, matchingServer)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isAccLive) DangerRed else Surface3,
+                                            contentColor = if (isAccLive) Color.White else InkPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                        shape = RoundedCornerShape(7.dp)
+                                    ) {
+                                        Text(if (isAccLive) "Stop" else "Join", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                TextButton(
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    onClick = { PocketCraftController.signOutAccount(acc.label, acc.edition) }
+                                ) {
+                                    Text("Out", color = DangerInk, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.config.accounts.size >= 2 && state.config.servers.isNotEmpty()) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                var count = 0
+                                state.config.accounts.forEach { acc ->
+                                    val target = state.config.servers.firstOrNull { it.edition == acc.edition }
+                                    if (target != null) {
+                                        PocketCraftController.connectAccountToServer(acc.label, target)
+                                        count++
+                                    }
+                                }
+                                if (count == 0) {
+                                    Toast.makeText(context, "Add a matching Java/Bedrock server first", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Launch All Saved Accounts", color = WarmAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else if (state.username != null) {
+                    Text(
+                        text = "Signed in: @${state.username}",
+                        color = SignalOnline,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
             }
         }
@@ -638,7 +807,12 @@ private fun ConnectTab(state: PocketCraftUiState) {
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.config.servers.forEach { srv ->
-                    val isCurrent = state.activeServer?.id == srv.id && state.connectionState != ConnectionState.DISCONNECTED
+                    val matchingSession = state.sessions.firstOrNull {
+                        it.server.id == srv.id &&
+                            it.server.accountLabel.equals(srv.accountLabel, ignoreCase = true) &&
+                            it.connectionState != ConnectionState.DISCONNECTED
+                    }
+                    val isCurrent = matchingSession != null
                     Panel(borderColor = if (isCurrent) SignalOnline.copy(alpha = 0.55f) else Hairline) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -675,7 +849,7 @@ private fun ConnectTab(state: PocketCraftUiState) {
                             ) {
                                 Button(
                                     onClick = {
-                                        if (isCurrent) PocketCraftController.disconnect()
+                                        if (matchingSession != null) PocketCraftController.disconnectSession(matchingSession.id)
                                         else PocketCraftController.connect(srv)
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -870,12 +1044,30 @@ private fun EditionSegmentedControl(
 @Composable
 private fun ChatTab(state: PocketCraftUiState, onOpenAddMacro: () -> Unit) {
     var input by remember { mutableStateOf("") }
+    var tabBaseInput by remember { mutableStateOf("") }
+    var tabCycleIndex by remember { mutableStateOf(-1) }
+    var lastAppliedCompletion by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    fun applySuggestion(base: String, start: Int, length: Int, choice: String, appendSpace: Boolean = false): String {
+        val safeStart = start.coerceIn(0, base.length)
+        val safeEnd = (safeStart + length.coerceAtLeast(0)).coerceIn(safeStart, base.length)
+        val suffix = if (appendSpace && !choice.endsWith(" ")) " " else ""
+        return base.substring(0, safeStart) + choice + suffix + base.substring(safeEnd)
+    }
 
     LaunchedEffect(state.chat.size) {
         if (state.chat.isNotEmpty()) {
             listState.animateScrollToItem(state.chat.lastIndex)
+        }
+    }
+
+    LaunchedEffect(state.tabSuggestions, state.tabQuery) {
+        if (tabCycleIndex == 0 && state.tabSuggestions.isNotEmpty() && state.tabQuery == tabBaseInput) {
+            val applied = applySuggestion(tabBaseInput, state.tabStart, state.tabLength, state.tabSuggestions[0])
+            lastAppliedCompletion = applied
+            input = applied
         }
     }
 
@@ -982,7 +1174,45 @@ private fun ChatTab(state: PocketCraftUiState, onOpenAddMacro: () -> Unit) {
             }
         }
 
-        // Grounded Input Bar
+        // TAB Autocomplete Suggestion Chips
+        if (state.tabSuggestions.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                state.tabSuggestions.forEachIndexed { idx, suggestion ->
+                    val isSel = idx == tabCycleIndex
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                val base = if (tabCycleIndex >= 0) tabBaseInput else input
+                                val applied = applySuggestion(base, state.tabStart, state.tabLength, suggestion, appendSpace = true)
+                                lastAppliedCompletion = applied
+                                input = applied
+                                tabBaseInput = applied
+                                tabCycleIndex = -1
+                                PocketCraftController.clearTabSuggestions()
+                            },
+                        color = if (isSel) WarmAmberBg else Surface2,
+                        border = BorderStroke(1.dp, if (isSel) WarmAmber else HairlineStrong),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = suggestion,
+                            color = if (isSel) WarmAmber else InkPrimary,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Grounded Input Bar with TAB Autocomplete Button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -995,7 +1225,15 @@ private fun ChatTab(state: PocketCraftUiState, onOpenAddMacro: () -> Unit) {
         ) {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = { next ->
+                    input = next
+                    if (next != lastAppliedCompletion) {
+                        lastAppliedCompletion = null
+                        tabCycleIndex = -1
+                        tabBaseInput = next
+                        PocketCraftController.clearTabSuggestions()
+                    }
+                },
                 placeholder = { Text("Message or /command...", color = InkMuted, fontSize = 13.sp) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -1008,12 +1246,50 @@ private fun ChatTab(state: PocketCraftUiState, onOpenAddMacro: () -> Unit) {
             )
             Surface(
                 modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        if (state.tabSuggestions.isNotEmpty() && tabCycleIndex >= 0) {
+                            val nextIdx = (tabCycleIndex + 1) % state.tabSuggestions.size
+                            tabCycleIndex = nextIdx
+                            val applied = applySuggestion(tabBaseInput, state.tabStart, state.tabLength, state.tabSuggestions[nextIdx])
+                            lastAppliedCompletion = applied
+                            input = applied
+                        } else {
+                            tabBaseInput = input
+                            tabCycleIndex = 0
+                            PocketCraftController.requestTabComplete(input)
+                        }
+                    },
+                color = if (state.tabSuggestions.isNotEmpty()) WarmAmberBg else Surface2,
+                border = BorderStroke(1.dp, if (state.tabSuggestions.isNotEmpty()) WarmAmber else HairlineStrong),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "TAB",
+                        color = if (state.tabSuggestions.isNotEmpty()) WarmAmber else InkPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable {
                         if (input.isNotBlank()) {
                             PocketCraftController.sendChat(input)
                             input = ""
+                            lastAppliedCompletion = null
+                            tabBaseInput = ""
+                            tabCycleIndex = -1
+                            PocketCraftController.clearTabSuggestions()
                         }
                     },
                 color = ActionFill,
@@ -1599,6 +1875,15 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
                     checked = state.config.afk.autoReconnect,
                     onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoReconnect = v) } }
                 )
+                if (BuildConfig.OWNER_EDITION) {
+                    HorizontalDivider(thickness = 1.dp, color = Hairline)
+                    AfkToggleRow(
+                        title = "Auto-Welcome (/welcome)",
+                        subtitle = "Automatically send /welcome whenever chat says 'welcome'",
+                        checked = state.config.afk.autoWelcome,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoWelcome = v) } }
+                    )
+                }
                 HorizontalDivider(thickness = 1.dp, color = Hairline)
                 AfkToggleRow(
                     title = "Low-HP Auto-Disconnect",
@@ -1663,7 +1948,11 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
         }
         SectionHeader(
             title = "ACCESS LICENSE",
-            trailing = if (state.license.licensed) (state.license.durationLabel ?: "Ad-Free Pro") else "Free (Ads)"
+            trailing = when {
+                BuildConfig.OWNER_EDITION -> "Owner Edition"
+                state.license.licensed -> state.license.durationLabel ?: "Active"
+                else -> "Locked"
+            }
         )
 
         Panel {
@@ -1672,7 +1961,22 @@ private fun InventoryAfkTab(state: PocketCraftUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (state.license.licensed) {
+                if (BuildConfig.OWNER_EDITION) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "OWNER EDITION · UNLIMITED",
+                            color = WarmAmber,
+                            fontSize = 12.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Keyless · Ad-Free · Multi-Account · Auto-Welcome",
+                            color = SignalOnline,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                } else if (state.license.licensed) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = state.license.key,

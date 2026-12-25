@@ -21,6 +21,7 @@ const BEDROCK_AUTH_CACHE_DIR = path.join(AUTH_CACHE_DIR, 'bedrock');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
+const OWNER_EDITION = process.env.VELT_OWNER_EDITION === '1' || fs.existsSync(path.join(ROOT_DIR, '.owner_edition'));
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(AUTH_CACHE_DIR, { recursive: true });
@@ -54,6 +55,7 @@ const DEFAULT_CONFIG = {
     reconnectDelaySec: 10,
     antiAfk: true,
     autoEat: true,
+    autoWelcome: true,
     lowHpDisconnect: false,
     lowHpThreshold: 6,
     keywordAlert: false,
@@ -300,8 +302,8 @@ function startSession(rawServerConfig) {
 
   const adapter =
     serverCfg.edition === 'bedrock'
-      ? new BedrockAdapter(BEDROCK_AUTH_CACHE_DIR)
-      : new JavaAdapter(AUTH_CACHE_DIR);
+      ? new BedrockAdapter(BEDROCK_AUTH_CACHE_DIR, OWNER_EDITION)
+      : new JavaAdapter(AUTH_CACHE_DIR, OWNER_EDITION);
 
   const rec = {
     id: sessionKey,
@@ -481,6 +483,7 @@ async function loginMicrosoftAccount({ label, edition = 'java', forceFresh = fal
 io.on('connection', (socket) => {
   const active = getActiveSession();
   socket.emit('bootstrap', {
+    ownerEdition: OWNER_EDITION,
     config: appConfig,
     activeSessionId,
     sessions: serializeSessionsSummary(),
@@ -572,6 +575,7 @@ io.on('connection', (socket) => {
     }
     if (typeof patch.antiAfk === 'boolean') next.antiAfk = patch.antiAfk;
     if (typeof patch.autoEat === 'boolean') next.autoEat = patch.autoEat;
+    if (OWNER_EDITION && typeof patch.autoWelcome === 'boolean') next.autoWelcome = patch.autoWelcome;
     if (typeof patch.lowHpDisconnect === 'boolean') next.lowHpDisconnect = patch.lowHpDisconnect;
     if (patch.lowHpThreshold !== undefined) {
       next.lowHpThreshold = Math.max(1, Math.min(19, Math.round(Number(patch.lowHpThreshold) || 6)));
@@ -654,6 +658,20 @@ io.on('connection', (socket) => {
       if (typeof cb === 'function') cb({ ok: true });
     } catch (err) {
       if (typeof cb === 'function') cb({ ok: false, error: err.message });
+    }
+  });
+
+  socket.on('tabComplete', async ({ text } = {}, cb) => {
+    const s = getActiveSession();
+    if (!s || typeof s.adapter.tabComplete !== 'function') {
+      if (typeof cb === 'function') cb({ ok: false, start: 0, length: 0, matches: [] });
+      return;
+    }
+    try {
+      const result = await s.adapter.tabComplete(String(text || ''));
+      if (typeof cb === 'function') cb({ ok: true, ...result });
+    } catch {
+      if (typeof cb === 'function') cb({ ok: false, start: 0, length: 0, matches: [] });
     }
   });
 

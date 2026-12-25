@@ -21,10 +21,13 @@ function normalizeEntityId(id) {
 }
 
 export class BedrockAdapter extends EventEmitter {
-  constructor(authCacheDir) {
+  constructor(authCacheDir, ownerEdition = false) {
     super();
     this.edition = 'bedrock';
     this.authCacheDir = authCacheDir;
+    this.ownerEdition = Boolean(ownerEdition);
+    this.availableCommands = [];
+    this._lastAutoWelcomeMs = 0;
     this.client = null;
     this.serverConfig = null;
     this.afkConfig = {};
@@ -111,6 +114,12 @@ export class BedrockAdapter extends EventEmitter {
     }
 
     this.client = client;
+    this.availableCommands = [];
+
+    client.on('available_commands', (packet) => {
+      const list = Array.isArray(packet?.command_data) ? packet.command_data : [];
+      this.availableCommands = [...new Set(list.map((c) => String(c?.name || '').trim()).filter(Boolean))].sort();
+    });
 
     client.on('join', () => {
       this.username = client.profile?.name || client.username || accountLabel;
@@ -165,6 +174,21 @@ export class BedrockAdapter extends EventEmitter {
           keyword: keywordHit,
           message: `Keyword "${keywordHit}" matched: ${parsed.plain.slice(0, 120)}`
         });
+      }
+
+      if (this.ownerEdition && this.afkConfig.autoWelcome) {
+        const lower = parsed.plain.toLowerCase();
+        const selfName = String(this.username || '').toLowerCase();
+        const mentionsSelf = selfName && lower.includes(selfName);
+        if (!lower.includes('/welcome') && !mentionsSelf && /\bwelcome\b/i.test(parsed.plain)) {
+          const now = Date.now();
+          if (now - this._lastAutoWelcomeMs >= 6000) {
+            this._lastAutoWelcomeMs = now;
+            setTimeout(() => {
+              if (this.client) this.sendChat('/welcome');
+            }, 550);
+          }
+        }
       }
     });
 
@@ -339,6 +363,28 @@ export class BedrockAdapter extends EventEmitter {
     this.cleanupTimers();
     this._destroyClientInstance(reason);
     this._emitStatus('disconnected', reason);
+  }
+
+  async tabComplete(rawText = '') {
+    const text = String(rawText || '');
+    if (text.startsWith('/') && !text.includes(' ')) {
+      const prefix = text.slice(1).toLowerCase();
+      const matches = this.availableCommands
+        .filter((c) => !prefix || c.toLowerCase().startsWith(prefix))
+        .slice(0, 24);
+      return { start: 1, length: text.length - 1, matches };
+    }
+    const lastSpace = text.lastIndexOf(' ');
+    const start = lastSpace + 1;
+    const prefix = text.slice(start).toLowerCase();
+    const players = [...new Set(
+      [...this.entities.values()].filter((e) => e.type === 'player' && e.name).map((e) => e.name)
+    )];
+    const matches = players
+      .filter((n) => !prefix || n.toLowerCase().startsWith(prefix))
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 24);
+    return { start, length: text.length - start, matches };
   }
 
   sendChat(message) {
