@@ -648,7 +648,7 @@ client.once('ready', async () => {
   }, 60 * 1000);
 
   // Strict owner-only 🔒│owner-github PR pre-reviewer & command center
-  initGithubOwner(client).catch((err) => console.error('[GitHubOwner] Init error:', err.message));
+  initGithubOwner(client, { licenseApi }).catch((err) => console.error('[GitHubOwner] Init error:', err.message));
 
   // Auto-purge 🤖│support-questions every 30 minutes (preserving the 1st intro embed)
   setInterval(async () => {
@@ -1802,7 +1802,7 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  if (await handleGithubChannelMessage(message)) return;
+  if (await handleGithubChannelMessage(message, { licenseApi })) return;
 
   if (!/support-questions/i.test(chName)) return;
   try {

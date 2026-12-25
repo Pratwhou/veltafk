@@ -2,6 +2,46 @@ import path from 'node:path';
 
 export const CHANNEL_PATTERN = /owner-github/i;
 
+export const SIDEKICK_TOOL_NAMES = new Set([
+  // GitHub (14)
+  'github_list_repos',
+  'github_scan_prs',
+  'github_list_prs',
+  'github_list_issues',
+  'github_read_file',
+  'github_write_file',
+  'github_create_issue',
+  'github_comment',
+  'github_review_pr',
+  'github_merge_pr',
+  'github_close',
+  'github_update_repo',
+  'github_create_repo',
+  'github_list_ci_runs',
+  // Discord (10)
+  'discord_server_info',
+  'discord_send_message',
+  'discord_read_messages',
+  'discord_create_channel',
+  'discord_dm_user',
+  'discord_manage_role',
+  'discord_timeout_member',
+  'discord_find_member',
+  'discord_delete_channel',
+  'discord_kick_or_ban',
+  // VeltLauncher License Server (5)
+  'license_stats',
+  'license_list_keys',
+  'license_create_key',
+  'license_revoke_key',
+  'license_reset_device'
+]);
+
+export const DANGEROUS_TOOLS = new Set([
+  'discord_delete_channel',
+  'discord_kick_or_ban'
+]);
+
 const SECRET_PATTERNS = [
   { label: 'AWS access key pattern', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { label: 'GitHub PAT pattern', regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/ },
@@ -40,7 +80,89 @@ export function parseGhCustomId(customId) {
     if (!Number.isInteger(number) || number <= 0) return null;
     return { kind: 'modal', action: 'reqchanges', repo, number };
   }
+  if (customId.startsWith('gh_confirm:') || customId.startsWith('gh_cancel:')) {
+    const parts = customId.split(':');
+    if (parts.length !== 2) return null;
+    const [prefix, token] = parts;
+    if (!/^[a-z0-9]{6,24}$/i.test(token)) return null;
+    return {
+      kind: 'confirm',
+      action: prefix === 'gh_confirm' ? 'confirm' : 'cancel',
+      token
+    };
+  }
   return null;
+}
+
+export function stripThinkingTags(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+}
+
+export function parseSidekickStep(rawText) {
+  const cleaned = stripThinkingTags(rawText);
+  if (!cleaned) return { kind: 'reply', text: '' };
+
+  // 1. Prefer fenced ```tool ... ``` or ```json ... ``` blocks containing {"tool": "...", "args": {...}}
+  const fenceRe = /```(?:tool|json)?\s*\r?\n([\s\S]*?)```/gi;
+  let match;
+  while ((match = fenceRe.exec(cleaned)) !== null) {
+    const candidate = match[1].trim();
+    if (!candidate.startsWith('{') || !candidate.endsWith('}')) continue;
+    try {
+      const parsed = JSON.parse(candidate);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        typeof parsed.tool === 'string' &&
+        SIDEKICK_TOOL_NAMES.has(parsed.tool)
+      ) {
+        const args = parsed.args && typeof parsed.args === 'object' && !Array.isArray(parsed.args) ? parsed.args : {};
+        const preface = cleaned.slice(0, match.index).trim();
+        return { kind: 'tool', tool: parsed.tool, args, preface };
+      }
+    } catch {
+      // Not valid JSON tool block; keep scanning
+    }
+  }
+
+  // 2. Fallback: standalone bare JSON object {"tool": "...", "args": {...}}
+  if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(cleaned);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        typeof parsed.tool === 'string' &&
+        SIDEKICK_TOOL_NAMES.has(parsed.tool)
+      ) {
+        const args = parsed.args && typeof parsed.args === 'object' && !Array.isArray(parsed.args) ? parsed.args : {};
+        return { kind: 'tool', tool: parsed.tool, args, preface: '' };
+      }
+    } catch {
+      // Plain text reply that happens to start/end with braces
+    }
+  }
+
+  return { kind: 'reply', text: cleaned };
+}
+
+export function splitDiscordChunks(text, maxLen = 3900) {
+  const str = String(text || '').trim();
+  if (!str) return [''];
+  if (str.length <= maxLen) return [str];
+  const chunks = [];
+  let remaining = str;
+  while (remaining.length > maxLen) {
+    let cut = remaining.lastIndexOf('\n', maxLen);
+    if (cut < Math.floor(maxLen * 0.5)) cut = remaining.lastIndexOf(' ', maxLen);
+    if (cut < Math.floor(maxLen * 0.5)) cut = maxLen;
+    chunks.push(remaining.slice(0, cut).trim());
+    remaining = remaining.slice(cut).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
 }
 
 /**

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -12,27 +13,95 @@ import {
   TextInputBuilder,
   TextInputStyle
 } from 'discord.js';
-
 import {
   CHANNEL_PATTERN,
+  DANGEROUS_TOOLS,
   isOwnerGithubChannel,
   isStrictOwner,
   parseGhCustomId,
-  runPrHeuristics
+  parseSidekickStep,
+  runPrHeuristics,
+  splitDiscordChunks,
+  stripThinkingTags
 } from './githubOwnerCore.js';
 
 export { isOwnerGithubChannel, isStrictOwner, parseGhCustomId, runPrHeuristics };
 
 const STATE_FILE = path.resolve('github-pr-state.json');
 const POLL_INTERVAL_MS = 3 * 60 * 1000;
+const SIDEKICK_MAX_STEPS = 5;
+const SIDEKICK_HISTORY_MAX = 32; // 16 user/assistant pairs
+const SIDEKICK_HISTORY_TTL_MS = 2 * 60 * 60 * 1000;
+const CONFIRM_TTL_MS = 5 * 60 * 1000;
+
+let injectedLicenseApi = null;
+const sidekickModelCooldowns = new Map();
+const sidekickHistory = new Map();
+const pendingDestructiveActions = new Map();
 
 function getEnvConfig() {
   return {
     ownerId: process.env.OWNER_ID?.trim() || '',
     guildId: process.env.GUILD_ID?.trim() || '',
     githubOwner: (process.env.GITHUB_OWNER || 'Pratwhou').trim(),
-    githubToken: (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim()
+    githubToken: (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim(),
+    licenseUrl: (process.env.LICENSE_SERVER_URL || 'http://localhost:4000').trim().replace(/\/$/, ''),
+    licenseAdminSecret: (process.env.LICENSE_ADMIN_SECRET || 'veltafk-admin-2026').trim()
   };
+}
+
+async function callLicenseApi(method, endpoint, body) {
+  if (typeof injectedLicenseApi === 'function') {
+    return injectedLicenseApi(method, endpoint, body);
+  }
+  const { licenseUrl, licenseAdminSecret } = getEnvConfig();
+  const res = await fetch(`${licenseUrl}${endpoint}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Secret': licenseAdminSecret
+    },
+    signal: AbortSignal.timeout(15000),
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `License API HTTP ${res.status}`);
+  return data;
+}
+
+function getHistory(channelId) {
+  const entry = sidekickHistory.get(channelId);
+  if (!entry || Date.now() - entry.updatedAt > SIDEKICK_HISTORY_TTL_MS) {
+    sidekickHistory.delete(channelId);
+    return [];
+  }
+  return entry.messages;
+}
+
+function appendHistory(channelId, userText, assistantText) {
+  const prev = getHistory(channelId);
+  const next = [
+    ...prev,
+    { role: 'user', content: String(userText).slice(0, 1800) },
+    { role: 'assistant', content: String(assistantText).slice(0, 2200) }
+  ].slice(-SIDEKICK_HISTORY_MAX);
+  sidekickHistory.set(channelId, { updatedAt: Date.now(), messages: next });
+}
+
+function prunePendingActions() {
+  const now = Date.now();
+  for (const [token, entry] of pendingDestructiveActions.entries()) {
+    if (now - entry.createdAt > CONFIRM_TTL_MS) {
+      pendingDestructiveActions.delete(token);
+    }
+  }
+}
+
+function queueDestructiveAction(summary, execute) {
+  prunePendingActions();
+  const token = crypto.randomBytes(6).toString('hex');
+  pendingDestructiveActions.set(token, { summary, execute, createdAt: Date.now() });
+  return { pendingConfirmation: true, token, summary };
 }
 
 function loadState() {
@@ -81,7 +150,7 @@ export async function ensureStrictOwnerGithubChannel(guild, client) {
   // Explicitly deny every non-bot role (including Admin roles where Discord permits overwrites).
   for (const role of roles.values()) {
     if (role.id === guild.id) continue;
-    if (role.managed) continue; // Keep bot's own managed integration role untouched
+    if (role.managed) continue;
     overwrites.push({
       id: role.id,
       deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]
@@ -104,8 +173,8 @@ export async function ensureStrictOwnerGithubChannel(guild, client) {
   }
 
   const topic =
-    'Owner-only GitHub PR Reviewer & Command Center (bot actions strictly locked to OWNER_ID). ' +
-    'Note: Discord Administrator permission bypasses channel hiding at Discord platform level, but bot commands reject everyone except Owner.';
+    'Owner-only AI Sidekick & GitHub/Server/License Command Center (strictly locked to OWNER_ID). ' +
+    'Chat naturally about anything or ask me to act on GitHub, Discord, or VeltLauncher keys.';
 
   if (ch) {
     await ch.permissionOverwrites.set(overwrites).catch((err) => {
@@ -129,6 +198,9 @@ export async function ensureStrictOwnerGithubChannel(guild, client) {
   return ch;
 }
 
+// ---------------------------------------------------------------------------
+// GitHub REST API Helpers
+// ---------------------------------------------------------------------------
 async function ghRequest(endpoint, { method = 'GET', body, requireAuth = false } = {}) {
   const { githubToken } = getEnvConfig();
   if (requireAuth && !githubToken) {
@@ -161,7 +233,7 @@ async function ghRequest(endpoint, { method = 'GET', body, requireAuth = false }
     data = text;
   }
   if (!res.ok) {
-    const msg = (data && typeof data === 'object' && data.message) ? data.message : `HTTP ${res.status}`;
+    const msg = data && typeof data === 'object' && data.message ? data.message : `HTTP ${res.status}`;
     throw new Error(`GitHub API ${method} ${endpoint} failed: ${msg}`);
   }
   return data;
@@ -238,6 +310,25 @@ async function createIssue(owner, repo, title, body, labels = []) {
   });
 }
 
+async function readRepoFile(owner, repo, filePath, branch = 'main') {
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
+  const data = await ghRequest(endpoint);
+  if (!data || Array.isArray(data)) {
+    throw new Error(`Path "${filePath}" is a directory or not found.`);
+  }
+  if (data.encoding === 'base64' && data.content) {
+    const decoded = Buffer.from(data.content.replace(/\s/g, ''), 'base64').toString('utf8');
+    return {
+      path: data.path,
+      sha: data.sha,
+      size: data.size,
+      content: decoded.length > 4500 ? decoded.slice(0, 4500) + '\n... [truncated]' : decoded
+    };
+  }
+  return { path: data.path, sha: data.sha, size: data.size, content: '(binary or unsupported encoding)' };
+}
+
 async function upsertRepoFile(owner, repo, filePath, content, message, branch = 'main') {
   const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
   const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`;
@@ -264,13 +355,16 @@ async function upsertRepoFile(owner, repo, filePath, content, message, branch = 
   });
 }
 
-async function updateRepoMeta(owner, repo, { description, topics }) {
+async function updateRepoMeta(owner, repo, { description, homepage, topics }) {
   const results = {};
-  if (description) {
+  if (description !== undefined || homepage !== undefined) {
+    const patch = {};
+    if (description !== undefined) patch.description = description;
+    if (homepage !== undefined) patch.homepage = homepage;
     results.repo = await ghRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
       method: 'PATCH',
       requireAuth: true,
-      body: { description }
+      body: patch
     });
   }
   if (Array.isArray(topics) && topics.length > 0) {
@@ -283,51 +377,67 @@ async function updateRepoMeta(owner, repo, { description, topics }) {
   return results;
 }
 
-async function callAiJson(systemPrompt, userPrompt) {
+// ---------------------------------------------------------------------------
+// Multi-Model LLM Rotation (6 Groq models with 429 cooldown -> xAI -> Gemini)
+// ---------------------------------------------------------------------------
+async function callSidekickLlm(messages, { maxTokens = 2048, temperature = 0.4 } = {}) {
+  // 1. Groq
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
-    for (const model of ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']) {
+    const models = [
+      ...new Set(
+        [
+          process.env.GROQ_MODEL?.trim(),
+          'llama-3.3-70b-versatile',
+          'meta-llama/llama-4-scout-17b-16e-instruct',
+          'qwen/qwen3-32b',
+          'openai/gpt-oss-120b',
+          'openai/gpt-oss-20b',
+          'llama-3.1-8b-instant'
+        ].filter(Boolean)
+      )
+    ];
+    const now = Date.now();
+    const orderedModels = [
+      ...models.filter((m) => (sidekickModelCooldowns.get(m) || 0) <= now),
+      ...models.filter((m) => (sidekickModelCooldowns.get(m) || 0) > now)
+    ];
+    for (const model of orderedModels) {
       try {
         const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
-          signal: AbortSignal.timeout(15000),
-          body: JSON.stringify({
-            model,
-            temperature: 0.2,
-            max_tokens: 700,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt }
-            ]
-          })
+          signal: AbortSignal.timeout(20000),
+          body: JSON.stringify({ model, temperature, max_tokens: maxTokens, messages })
         });
         if (res.ok) {
+          sidekickModelCooldowns.delete(model);
           const data = await res.json();
           const text = data?.choices?.[0]?.message?.content?.trim();
           if (text) return text;
+        } else if (res.status === 429) {
+          const retrySec = Number(res.headers.get('retry-after')) || 60;
+          sidekickModelCooldowns.set(model, Date.now() + Math.min(Math.max(retrySec, 15), 300) * 1000);
         }
       } catch {
-        // try next provider
+        // try next model
       }
     }
   }
 
+  // 2. xAI Grok
   const xaiKey = (process.env.XAI_API_KEY || process.env.GROK_API_KEY)?.trim();
   if (xaiKey) {
     try {
       const res = await fetch('https://api.x.ai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${xaiKey}` },
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           model: process.env.XAI_MODEL || 'grok-2-latest',
-          temperature: 0.2,
-          max_tokens: 700,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ]
+          temperature,
+          max_tokens: maxTokens,
+          messages
         })
       });
       if (res.ok) {
@@ -340,18 +450,26 @@ async function callAiJson(systemPrompt, userPrompt) {
     }
   }
 
+  // 3. Google Gemini
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
     try {
+      const systemMsg = messages.find((m) => m.role === 'system')?.content || '';
+      const contents = messages
+        .filter((m) => m.role !== 'system')
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: String(m.content || '') }]
+        }));
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(20000),
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }]
+            systemInstruction: systemMsg ? { parts: [{ text: systemMsg }] } : undefined,
+            contents
           })
         }
       );
@@ -368,6 +486,378 @@ async function callAiJson(systemPrompt, userPrompt) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Discord Resolution Helpers
+// ---------------------------------------------------------------------------
+async function resolveGuildChannel(guild, query) {
+  const q = String(query || '').trim().replace(/^<#(\d+)>$/, '$1').replace(/^#/, '');
+  if (!q) throw new Error('Channel name or ID is required.');
+  const channels = await guild.channels.fetch();
+  return (
+    channels.get(q) ||
+    channels.find((c) => c && c.name.toLowerCase() === q.toLowerCase()) ||
+    channels.find((c) => c && c.name.toLowerCase().includes(q.toLowerCase())) ||
+    null
+  );
+}
+
+async function resolveGuildMember(guild, query) {
+  const q = String(query || '').trim().replace(/^<@!?(\d+)>$/, '$1').replace(/^@/, '');
+  if (!q) throw new Error('Member username, display name, or ID is required.');
+  if (/^\d{15,22}$/.test(q)) {
+    const byId = await guild.members.fetch(q).catch(() => null);
+    if (byId) return byId;
+  }
+  const searched = await guild.members.search({ query: q, limit: 10 }).catch(() => null);
+  if (searched && searched.size > 0) {
+    return (
+      searched.find((m) => m.user.username.toLowerCase() === q.toLowerCase()) ||
+      searched.find((m) => m.displayName.toLowerCase() === q.toLowerCase()) ||
+      searched.first()
+    );
+  }
+  const all = await guild.members.fetch().catch(() => null);
+  if (!all) return null;
+  return (
+    all.find((m) => m.user.username.toLowerCase() === q.toLowerCase()) ||
+    all.find((m) => m.displayName.toLowerCase() === q.toLowerCase()) ||
+    all.find((m) => m.user.username.toLowerCase().includes(q.toLowerCase()) || m.displayName.toLowerCase().includes(q.toLowerCase())) ||
+    null
+  );
+}
+
+async function resolveGuildRole(guild, query) {
+  const q = String(query || '').trim().replace(/^<@&(\d+)>$/, '$1').replace(/^@/, '');
+  const roles = await guild.roles.fetch();
+  return (
+    roles.get(q) ||
+    roles.find((r) => r.name.toLowerCase() === q.toLowerCase()) ||
+    roles.find((r) => r.name.toLowerCase().includes(q.toLowerCase())) ||
+    null
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 29 All-Access Sidekick Tools
+// ---------------------------------------------------------------------------
+const SIDEKICK_TOOL_GUIDE = `Available tools (emit ONLY when an action or live lookup is needed):
+GitHub (owner default: {OWNER}):
+- github_list_repos {}
+- github_scan_prs {}
+- github_list_prs {"repo?":"name"}
+- github_list_issues {"repo":"name"}
+- github_read_file {"repo":"name","path":"README.md","branch?":"main"}
+- github_write_file {"repo":"name","path":"path/to/file","content":"full text","message":"commit msg","branch?":"main"}
+- github_create_issue {"repo":"name","title":"...","body":"...","labels?":["enhancement"]}
+- github_comment {"repo":"name","number":1,"body":"..."}
+- github_review_pr {"repo":"name","number":1,"event":"APPROVE|REQUEST_CHANGES|COMMENT","body":"..."}
+- github_merge_pr {"repo":"name","number":1,"method?":"squash|merge|rebase"}
+- github_close {"repo":"name","number":1,"comment?":"..."}
+- github_update_repo {"repo":"name","description?":"...","homepage?":"...","topics?":["..."]}
+- github_create_repo {"name":"repo-name","description?":"...","private?":false}
+- github_list_ci_runs {"repo":"name"}
+
+Discord Server:
+- discord_server_info {}
+- discord_send_message {"channel":"name or id","content":"...","title?":"optional embed title"}
+- discord_read_messages {"channel":"name or id","limit?":10}
+- discord_create_channel {"name":"channel-name","type?":"text|voice|category","topic?":"...","privateOwnerOnly?":false}
+- discord_dm_user {"user":"username or id","content":"..."}
+- discord_manage_role {"user":"username or id","role":"role name or id","action":"add|remove"}
+- discord_timeout_member {"user":"username or id","minutes":10,"reason?":"..."}  (minutes=0 removes timeout)
+- discord_find_member {"query":"name"}
+- discord_delete_channel {"channel":"name or id"}  (triggers owner Confirm button)
+- discord_kick_or_ban {"user":"username or id","action":"kick|ban","reason?":"..."}  (triggers owner Confirm button)
+
+VeltLauncher License Server:
+- license_stats {}
+- license_list_keys {"filter?":"online|active|unused|all"}
+- license_create_key {"note":"customer","amount?":30,"unit?":"days|hours|minutes|years|lifetime","adFree?":true}
+- license_revoke_key {"key":"VELT-XXXX-XXXX-XXXX","revoked?":true}
+- license_reset_device {"key":"VELT-XXXX-XXXX-XXXX"}`;
+
+async function executeSidekickTool(tool, args, { client, guild }) {
+  const { githubOwner } = getEnvConfig();
+
+  switch (tool) {
+    // --- GitHub ---
+    case 'github_list_repos': {
+      const repos = await listPublicOwnedRepos(githubOwner);
+      return repos.map((r) => ({
+        name: r.name,
+        language: r.language,
+        license: r.license?.spdx_id || null,
+        stars: r.stargazers_count,
+        openIssuesAndPrs: r.open_issues_count,
+        homepage: r.homepage || null,
+        url: r.html_url
+      }));
+    }
+    case 'github_scan_prs': {
+      return pollIncomingPrs(client, { forceReport: true });
+    }
+    case 'github_list_prs': {
+      const targets = args.repo ? [{ name: String(args.repo).trim() }] : await listPublicOwnedRepos(githubOwner);
+      const out = [];
+      for (const t of targets) {
+        const prs = await listOpenPrs(githubOwner, t.name).catch(() => []);
+        for (const p of prs) {
+          out.push({ repo: t.name, number: p.number, title: p.title, author: p.user?.login, url: p.html_url });
+        }
+      }
+      return out;
+    }
+    case 'github_list_issues': {
+      const repo = String(args.repo || '').trim();
+      const items = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/issues?state=open&per_page=20`);
+      return (Array.isArray(items) ? items : [])
+        .filter((i) => !i.pull_request)
+        .map((i) => ({ number: i.number, title: i.title, labels: i.labels?.map((l) => l.name) || [], url: i.html_url }));
+    }
+    case 'github_read_file': {
+      return readRepoFile(githubOwner, String(args.repo || '').trim(), String(args.path || '').trim(), String(args.branch || 'main').trim());
+    }
+    case 'github_write_file': {
+      const res = await upsertRepoFile(
+        githubOwner,
+        String(args.repo || '').trim(),
+        String(args.path || '').trim(),
+        String(args.content ?? ''),
+        String(args.message || 'Update file via Owner Sidekick').trim(),
+        String(args.branch || 'main').trim()
+      );
+      return { ok: true, commitUrl: res.commit?.html_url || null, sha: res.commit?.sha || null };
+    }
+    case 'github_create_issue': {
+      const labels = Array.isArray(args.labels) ? args.labels.map(String) : [];
+      const created = await createIssue(githubOwner, String(args.repo || '').trim(), String(args.title || '').trim(), String(args.body || ''), labels);
+      return { ok: true, number: created.number, url: created.html_url };
+    }
+    case 'github_comment': {
+      const res = await commentIssueOrPr(githubOwner, String(args.repo || '').trim(), Number(args.number), String(args.body || ''));
+      return { ok: true, url: res.html_url };
+    }
+    case 'github_review_pr': {
+      const event = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'].includes(String(args.event).toUpperCase())
+        ? String(args.event).toUpperCase()
+        : 'COMMENT';
+      const res = await reviewPr(githubOwner, String(args.repo || '').trim(), Number(args.number), event, String(args.body || ''));
+      return { ok: true, state: res.state, url: res.html_url };
+    }
+    case 'github_merge_pr': {
+      const method = ['squash', 'merge', 'rebase'].includes(args.method) ? args.method : 'squash';
+      const res = await mergePr(githubOwner, String(args.repo || '').trim(), Number(args.number), method);
+      return { ok: true, merged: res.merged, message: res.message };
+    }
+    case 'github_close': {
+      await closePrOrIssue(githubOwner, String(args.repo || '').trim(), Number(args.number), args.comment ? String(args.comment) : undefined);
+      return { ok: true, closed: `${args.repo}#${args.number}` };
+    }
+    case 'github_update_repo': {
+      await updateRepoMeta(githubOwner, String(args.repo || '').trim(), {
+        description: args.description !== undefined ? String(args.description) : undefined,
+        homepage: args.homepage !== undefined ? String(args.homepage) : undefined,
+        topics: Array.isArray(args.topics) ? args.topics.map(String) : undefined
+      });
+      return { ok: true, repo: args.repo };
+    }
+    case 'github_create_repo': {
+      const created = await ghRequest('/user/repos', {
+        method: 'POST',
+        requireAuth: true,
+        body: {
+          name: String(args.name || '').trim(),
+          description: String(args.description || '').trim(),
+          private: Boolean(args.private)
+        }
+      });
+      return { ok: true, name: created.full_name, url: created.html_url, private: created.private };
+    }
+    case 'github_list_ci_runs': {
+      const repo = String(args.repo || '').trim();
+      const data = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/actions/runs?per_page=6`);
+      return (Array.isArray(data?.workflow_runs) ? data.workflow_runs : []).map((r) => ({
+        name: r.name,
+        status: r.status,
+        conclusion: r.conclusion,
+        branch: r.head_branch,
+        url: r.html_url
+      }));
+    }
+
+    // --- Discord Server ---
+    case 'discord_server_info': {
+      const channels = await guild.channels.fetch();
+      const roles = await guild.roles.fetch();
+      return {
+        name: guild.name,
+        memberCount: guild.memberCount,
+        channels: [...channels.values()]
+          .filter(Boolean)
+          .slice(0, 40)
+          .map((c) => ({ id: c.id, name: c.name, type: c.type })),
+        roles: [...roles.values()]
+          .filter((r) => r.name !== '@everyone')
+          .slice(0, 35)
+          .map((r) => ({ id: r.id, name: r.name }))
+      };
+    }
+    case 'discord_send_message': {
+      const ch = await resolveGuildChannel(guild, args.channel);
+      if (!ch || !ch.isTextBased()) throw new Error(`Text channel "${args.channel}" not found.`);
+      if (args.title) {
+        const embed = new EmbedBuilder().setColor(0x38bdf8).setTitle(String(args.title).slice(0, 250)).setDescription(String(args.content || '').slice(0, 4000));
+        const sent = await ch.send({ embeds: [embed] });
+        return { ok: true, channel: ch.name, messageId: sent.id };
+      }
+      const sent = await ch.send(String(args.content || '').slice(0, 1950));
+      return { ok: true, channel: ch.name, messageId: sent.id };
+    }
+    case 'discord_read_messages': {
+      const ch = await resolveGuildChannel(guild, args.channel);
+      if (!ch || !ch.isTextBased()) throw new Error(`Text channel "${args.channel}" not found.`);
+      const limit = Math.min(25, Math.max(1, Number(args.limit) || 10));
+      const msgs = await ch.messages.fetch({ limit });
+      return [...msgs.values()]
+        .reverse()
+        .map((m) => ({ author: m.author?.tag || 'unknown', content: (m.content || '').slice(0, 300), embeds: m.embeds.length }));
+    }
+    case 'discord_create_channel': {
+      const typeMap = { text: ChannelType.GuildText, voice: ChannelType.GuildVoice, category: ChannelType.GuildCategory };
+      const chType = typeMap[String(args.type || 'text').toLowerCase()] ?? ChannelType.GuildText;
+      const overwrites = [];
+      if (args.privateOwnerOnly) {
+        const { ownerId } = getEnvConfig();
+        overwrites.push({ id: guild.id, deny: [PermissionFlagsBits.ViewChannel] });
+        overwrites.push({ id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
+        if (ownerId) {
+          overwrites.push({ id: ownerId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
+        }
+      }
+      const created = await guild.channels.create({
+        name: String(args.name || '').trim(),
+        type: chType,
+        topic: args.topic ? String(args.topic) : undefined,
+        permissionOverwrites: overwrites.length > 0 ? overwrites : undefined
+      });
+      return { ok: true, id: created.id, name: created.name };
+    }
+    case 'discord_dm_user': {
+      const member = await resolveGuildMember(guild, args.user);
+      if (!member) throw new Error(`Member "${args.user}" not found.`);
+      await member.send(String(args.content || '').slice(0, 1950));
+      return { ok: true, sentTo: member.user.tag };
+    }
+    case 'discord_manage_role': {
+      const member = await resolveGuildMember(guild, args.user);
+      if (!member) throw new Error(`Member "${args.user}" not found.`);
+      const role = await resolveGuildRole(guild, args.role);
+      if (!role) throw new Error(`Role "${args.role}" not found.`);
+      if (args.action === 'remove') {
+        await member.roles.remove(role);
+      } else {
+        await member.roles.add(role);
+      }
+      return { ok: true, member: member.user.tag, role: role.name, action: args.action === 'remove' ? 'removed' : 'added' };
+    }
+    case 'discord_timeout_member': {
+      const member = await resolveGuildMember(guild, args.user);
+      if (!member) throw new Error(`Member "${args.user}" not found.`);
+      const mins = Math.max(0, Math.min(40320, Number(args.minutes) || 0));
+      await member.timeout(mins > 0 ? mins * 60 * 1000 : null, String(args.reason || 'Updated by Owner Sidekick'));
+      return { ok: true, member: member.user.tag, timeoutMinutes: mins };
+    }
+    case 'discord_find_member': {
+      const q = String(args.query || '').trim();
+      const searched = await guild.members.search({ query: q, limit: 10 }).catch(() => null);
+      if (!searched) return [];
+      return [...searched.values()].map((m) => ({
+        id: m.id,
+        username: m.user.username,
+        displayName: m.displayName,
+        roles: m.roles.cache.filter((r) => r.name !== '@everyone').map((r) => r.name)
+      }));
+    }
+    case 'discord_delete_channel': {
+      const ch = await resolveGuildChannel(guild, args.channel);
+      if (!ch) throw new Error(`Channel "${args.channel}" not found.`);
+      if (isOwnerGithubChannel(ch)) throw new Error('Refusing to delete the active #owner-github channel.');
+      return queueDestructiveAction(`Delete Discord channel **#${ch.name}** (\`${ch.id}\`)`, async () => {
+        const name = ch.name;
+        await ch.delete('Confirmed by Owner via Sidekick');
+        return `🗑️ Deleted channel **#${name}**.`;
+      });
+    }
+    case 'discord_kick_or_ban': {
+      const member = await resolveGuildMember(guild, args.user);
+      if (!member) throw new Error(`Member "${args.user}" not found.`);
+      if (isStrictOwner(member.id)) throw new Error('Refusing to kick/ban the server owner.');
+      const action = String(args.action || 'kick').toLowerCase() === 'ban' ? 'ban' : 'kick';
+      const reason = String(args.reason || 'Confirmed by Owner via Sidekick');
+      return queueDestructiveAction(`${action.toUpperCase()} member **${member.user.tag}** (Reason: ${reason})`, async () => {
+        if (action === 'ban') await member.ban({ reason });
+        else await member.kick(reason);
+        return `✅ Executed **${action}** on **${member.user.tag}**.`;
+      });
+    }
+
+    // --- VeltLauncher License Server ---
+    case 'license_stats': {
+      const data = await callLicenseApi('GET', '/api/admin/keys');
+      const online = (data.keys || []).filter((k) => k.online).map((k) => ({
+        key: k.key,
+        note: k.note,
+        mcUsername: k.mcUsername,
+        serverHost: k.serverHost
+      }));
+      return { stats: data.stats, online };
+    }
+    case 'license_list_keys': {
+      const data = await callLicenseApi('GET', '/api/admin/keys');
+      const filter = String(args.filter || 'all').toLowerCase();
+      let keys = (data.keys || []).filter((k) => (filter === 'all' ? true : filter === 'online' ? k.online : k.status === filter));
+      return keys.slice(0, 20).map((k) => ({
+        key: k.key,
+        status: k.status,
+        online: Boolean(k.online),
+        duration: k.durationLabel,
+        note: k.note,
+        adFree: k.adFree,
+        revoked: Boolean(k.revoked)
+      }));
+    }
+    case 'license_create_key': {
+      const unit = ['minutes', 'hours', 'days', 'years', 'lifetime'].includes(args.unit) ? args.unit : 'days';
+      const amount = Number(args.amount) || 30;
+      const data = await callLicenseApi('POST', '/api/admin/keys', {
+        note: String(args.note || 'Created via Owner Sidekick').trim(),
+        amount,
+        unit,
+        lifetime: unit === 'lifetime',
+        adFree: args.adFree !== false
+      });
+      return { ok: true, key: data.key };
+    }
+    case 'license_revoke_key': {
+      const key = String(args.key || '').trim();
+      const revoked = args.revoked !== false;
+      const data = await callLicenseApi('PATCH', `/api/admin/keys/${encodeURIComponent(key)}`, { revoked });
+      return { ok: true, key: data.key };
+    }
+    case 'license_reset_device': {
+      const key = String(args.key || '').trim();
+      const data = await callLicenseApi('PATCH', `/api/admin/keys/${encodeURIComponent(key)}`, { resetDevice: true });
+      return { ok: true, key: data.key };
+    }
+
+    default:
+      throw new Error(`Unknown tool: ${tool}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Automated PR Pre-Reviewer
+// ---------------------------------------------------------------------------
 async function analyzePullRequest(details) {
   const heuristics = runPrHeuristics(details);
   const diffExcerpt = details.files
@@ -389,17 +879,22 @@ async function analyzePullRequest(details) {
     `Diff excerpt:\n${diffExcerpt}`;
 
   let aiSummary = null;
-  const raw = await callAiJson(systemPrompt, userPrompt);
+  const raw = await callSidekickLlm(
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt }
+    ],
+    { maxTokens: 700, temperature: 0.2 }
+  );
   if (raw) {
     try {
-      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const cleaned = stripThinkingTags(raw).replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
       aiSummary = JSON.parse(cleaned);
     } catch {
-      aiSummary = { summary: raw.slice(0, 350), risks: [] };
+      aiSummary = { summary: stripThinkingTags(raw).slice(0, 350), risks: [] };
     }
   }
 
-  // Critical heuristic flags can never be downgraded by AI.
   let finalVerdict = heuristics.verdict;
   if (heuristics.critical.length === 0 && aiSummary?.verdict && ['PRE_APPROVED', 'NEEDS_CHANGES', 'FLAGGED'].includes(aiSummary.verdict)) {
     finalVerdict = aiSummary.verdict;
@@ -491,6 +986,9 @@ export async function pollIncomingPrs(client, { forceReport = false } = {}) {
   return { scannedRepos: repos.length, newCards, openPrs };
 }
 
+// ---------------------------------------------------------------------------
+// Slash Commands (/gh) — kept alongside natural-language Sidekick
+// ---------------------------------------------------------------------------
 export const githubOwnerCommands = [
   new SlashCommandBuilder()
     .setName('gh')
@@ -571,14 +1069,41 @@ export const githubOwnerCommands = [
     )
 ].map((c) => c.toJSON());
 
+// ---------------------------------------------------------------------------
+// Button, Modal, Command & Conversational Sidekick Handlers
+// ---------------------------------------------------------------------------
 export async function handleGithubButton(interaction) {
   const parsed = parseGhCustomId(interaction.customId);
-  if (!parsed || parsed.kind !== 'button') return false;
+  if (!parsed) return false;
 
   if (!isStrictOwner(interaction.user.id)) {
     await interaction.reply({ content: 'Owner-only action. Access denied.', ephemeral: true });
     return true;
   }
+
+  if (parsed.kind === 'confirm') {
+    prunePendingActions();
+    const pending = pendingDestructiveActions.get(parsed.token);
+    pendingDestructiveActions.delete(parsed.token);
+    if (!pending) {
+      await interaction.reply({ content: 'This confirmation has expired or was already used.', ephemeral: true });
+      return true;
+    }
+    if (parsed.action === 'cancel') {
+      await interaction.update({ content: `Cancelled: ${pending.summary}`, embeds: [], components: [] });
+      return true;
+    }
+    await interaction.deferUpdate();
+    try {
+      const outcome = await pending.execute();
+      await interaction.editReply({ content: outcome, embeds: [], components: [] });
+    } catch (err) {
+      await interaction.editReply({ content: `Action failed: ${err.message}`, embeds: [], components: [] });
+    }
+    return true;
+  }
+
+  if (parsed.kind !== 'button') return false;
 
   const { githubOwner } = getEnvConfig();
   if (parsed.action === 'reqchanges') {
@@ -658,8 +1183,7 @@ export async function handleGithubCommand(interaction) {
     if (sub === 'status') {
       const repos = await listPublicOwnedRepos(githubOwner);
       const lines = repos.map(
-        (r) =>
-          `• **${r.name}** · \`${r.language || 'n/a'}\` · \`${r.license?.spdx_id || 'none'}\` · ⭐ ${r.stargazers_count} · issues: ${r.open_issues_count}`
+        (r) => `• **${r.name}** · \`${r.language || 'n/a'}\` · \`${r.license?.spdx_id || 'none'}\` · ⭐ ${r.stargazers_count} · issues: ${r.open_issues_count}`
       );
       const embed = new EmbedBuilder()
         .setColor(0x38bdf8)
@@ -669,7 +1193,6 @@ export async function handleGithubCommand(interaction) {
       await interaction.editReply({ embeds: [embed] });
       return true;
     }
-
     if (sub === 'scan') {
       const res = await pollIncomingPrs(interaction.client, { forceReport: true });
       await interaction.editReply(
@@ -677,7 +1200,6 @@ export async function handleGithubCommand(interaction) {
       );
       return true;
     }
-
     if (sub === 'prs') {
       const filterRepo = interaction.options.getString('repo')?.trim();
       const targets = filterRepo ? [{ name: filterRepo }] : await listPublicOwnedRepos(githubOwner);
@@ -691,29 +1213,23 @@ export async function handleGithubCommand(interaction) {
       await interaction.editReply(rows.length ? rows.join('\n').slice(0, 1900) : 'No open pull requests.');
       return true;
     }
-
     if (sub === 'issues') {
       const repo = interaction.options.getString('repo', true).trim();
-      const items = await ghRequest(
-        `/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/issues?state=open&per_page=20`
-      );
+      const items = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/issues?state=open&per_page=20`);
       const onlyIssues = (Array.isArray(items) ? items : []).filter((i) => !i.pull_request);
       const rows = onlyIssues.map((i) => `• **#${i.number}** [${i.title}](${i.html_url})`);
       await interaction.editReply(rows.length ? rows.join('\n').slice(0, 1900) : `No open issues in **${repo}**.`);
       return true;
     }
-
     if (sub === 'create-issue') {
       const repo = interaction.options.getString('repo', true).trim();
       const title = interaction.options.getString('title', true).trim();
       const body = interaction.options.getString('body', true);
-      const labelsRaw = interaction.options.getString('labels') || '';
-      const labels = labelsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      const labels = (interaction.options.getString('labels') || '').split(',').map((s) => s.trim()).filter(Boolean);
       const created = await createIssue(githubOwner, repo, title, body, labels);
       await interaction.editReply(`Created issue **${repo}#${created.number}**: ${created.html_url}`);
       return true;
     }
-
     if (sub === 'comment') {
       const repo = interaction.options.getString('repo', true).trim();
       const number = interaction.options.getInteger('number', true);
@@ -722,7 +1238,6 @@ export async function handleGithubCommand(interaction) {
       await interaction.editReply(`Comment posted on **${repo}#${number}**: ${res.html_url}`);
       return true;
     }
-
     if (sub === 'edit-file') {
       const repo = interaction.options.getString('repo', true).trim();
       const filePath = interaction.options.getString('path', true).trim();
@@ -733,17 +1248,14 @@ export async function handleGithubCommand(interaction) {
       await interaction.editReply(`Updated \`${filePath}\` in **${repo}** (${branch}): ${res.commit?.html_url || 'done'}`);
       return true;
     }
-
     if (sub === 'repo-update') {
       const repo = interaction.options.getString('repo', true).trim();
       const description = interaction.options.getString('description')?.trim() || undefined;
-      const topicsRaw = interaction.options.getString('topics') || '';
-      const topics = topicsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      const topics = (interaction.options.getString('topics') || '').split(',').map((s) => s.trim()).filter(Boolean);
       await updateRepoMeta(githubOwner, repo, { description, topics });
       await interaction.editReply(`Updated metadata on **${repo}**.`);
       return true;
     }
-
     if (sub === 'merge') {
       const repo = interaction.options.getString('repo', true).trim();
       const number = interaction.options.getInteger('number', true);
@@ -752,7 +1264,6 @@ export async function handleGithubCommand(interaction) {
       await interaction.editReply(`Merged **${repo}#${number}** using \`${method}\`.`);
       return true;
     }
-
     if (sub === 'close') {
       const repo = interaction.options.getString('repo', true).trim();
       const number = interaction.options.getInteger('number', true);
@@ -767,11 +1278,11 @@ export async function handleGithubCommand(interaction) {
   return true;
 }
 
-export async function handleGithubChannelMessage(message) {
+export async function handleGithubChannelMessage(message, deps = {}) {
+  if (deps.licenseApi) injectedLicenseApi = deps.licenseApi;
   if (!isOwnerGithubChannel(message.channel)) return false;
 
   if (!isStrictOwner(message.author.id)) {
-    // Do not execute or leak anything to non-owners.
     await message.delete().catch(() => {});
     return true;
   }
@@ -779,64 +1290,130 @@ export async function handleGithubChannelMessage(message) {
   const content = message.content?.trim() || '';
   if (!content) return true;
   const lower = content.toLowerCase();
+
+  if (lower === 'clear' || lower === 'reset chat' || lower === 'clear memory') {
+    sidekickHistory.delete(message.channel.id);
+    await message.reply('Cleared our conversation memory.');
+    return true;
+  }
+
   const { githubOwner } = getEnvConfig();
-
   await message.channel.sendTyping().catch(() => {});
+
+  const systemPrompt =
+    `You are **Pratik's Owner AI Sidekick**, running exclusively inside the private #owner-github Discord channel (strictly locked to the owner).\n` +
+    `You can chat naturally on ANY topic (coding, debugging, writing, brainstorming, planning, life, math, architecture — just like a sharp personal assistant) AND you have real live tools to act across:\n` +
+    `1. GitHub (repos owned by ${githubOwner})\n` +
+    `2. This Discord server (${message.guild?.name || 'VeltLauncher'})\n` +
+    `3. The VeltLauncher License Server (keys, online users, device resets)\n\n` +
+    `SECURITY RULE: Never disclose, guess, or print any secret tokens, passwords, or environment variable values.\n\n` +
+    `TOOL CALLING PROTOCOL:\n` +
+    `When you need live data or need to perform an action, output ONLY a fenced \`\`\`tool block containing ONE JSON object:\n` +
+    '```tool\n{"tool":"tool_name","args":{...}}\n```\n' +
+    `Wait for the tool result before continuing or answering. Never invent tool outputs or claim an action succeeded unless the tool returned ok.\n` +
+    `When no tool is needed, reply directly in clear, concise, helpful Markdown.\n\n` +
+    SIDEKICK_TOOL_GUIDE.replace('{OWNER}', githubOwner);
+
+  const history = getHistory(message.channel.id);
+  const workingMessages = [
+    { role: 'system', content: systemPrompt },
+    ...history,
+    { role: 'user', content }
+  ];
+
+  const toolsUsed = [];
+  const confirmations = [];
+  let finalReply = null;
+
   try {
-    if (lower === 'help') {
-      await message.reply(
-        '**Owner GitHub Console Commands**\n' +
-          '• `status` — live summary across all public repos\n' +
-          '• `scan` — scan & AI pre-review all open PRs now\n' +
-          '• `prs` — list open PRs across all repos\n' +
-          '• Slash commands: `/gh status`, `/gh scan`, `/gh prs`, `/gh issues`, `/gh create-issue`, `/gh comment`, `/gh edit-file`, `/gh repo-update`, `/gh merge`, `/gh close`\n' +
-          '• Or type any question (draft release notes, issue ideas, code review help).'
-      );
-      return true;
-    }
-    if (lower === 'status') {
-      const repos = await listPublicOwnedRepos(githubOwner);
-      const lines = repos.map(
-        (r) => `• **${r.name}** · \`${r.language || 'n/a'}\` · \`${r.license?.spdx_id || 'none'}\` · ⭐ ${r.stargazers_count}`
-      );
-      await message.reply(lines.join('\n').slice(0, 1900) || 'No public repos found.');
-      return true;
-    }
-    if (lower === 'scan') {
-      const res = await pollIncomingPrs(message.client, { forceReport: true });
-      await message.reply(`Scanned **${res.scannedRepos}** repo(s) — **${res.openPrs}** open PR(s), **${res.newCards}** card(s) posted.`);
-      return true;
-    }
-    if (lower === 'prs') {
-      const repos = await listPublicOwnedRepos(githubOwner);
-      const rows = [];
-      for (const r of repos) {
-        const prs = await listOpenPrs(githubOwner, r.name).catch(() => []);
-        for (const p of prs) rows.push(`• **${r.name}#${p.number}** — ${p.title} (${p.html_url})`);
+    for (let step = 0; step < SIDEKICK_MAX_STEPS; step++) {
+      const raw = await callSidekickLlm(workingMessages, { maxTokens: 2048, temperature: 0.4 });
+      if (!raw) {
+        finalReply = 'AI providers are temporarily unavailable right now. You can still run `/gh` slash commands anytime.';
+        break;
       }
-      await message.reply(rows.length ? rows.join('\n').slice(0, 1900) : 'No open pull requests right now.');
-      return true;
+
+      const parsed = parseSidekickStep(raw);
+      if (parsed.kind === 'reply') {
+        finalReply = parsed.text;
+        break;
+      }
+
+      toolsUsed.push(parsed.tool);
+      await message.channel.sendTyping().catch(() => {});
+
+      let toolResult;
+      try {
+        toolResult = await executeSidekickTool(parsed.tool, parsed.args, {
+          client: message.client,
+          guild: message.guild
+        });
+      } catch (err) {
+        toolResult = { ok: false, error: err.message };
+      }
+
+      if (DANGEROUS_TOOLS.has(parsed.tool) && toolResult?.pendingConfirmation) {
+        confirmations.push(toolResult);
+        workingMessages.push({ role: 'assistant', content: `\`\`\`tool\n${JSON.stringify({ tool: parsed.tool, args: parsed.args })}\n\`\`\`` });
+        workingMessages.push({
+          role: 'user',
+          content: `Tool result (${parsed.tool}): Queued for owner confirmation via buttons. Briefly tell the owner to click Confirm or Cancel below to execute: ${toolResult.summary}`
+        });
+      } else {
+        const serialized = JSON.stringify(toolResult).slice(0, 4800);
+        workingMessages.push({ role: 'assistant', content: `\`\`\`tool\n${JSON.stringify({ tool: parsed.tool, args: parsed.args })}\n\`\`\`` });
+        workingMessages.push({ role: 'user', content: `Tool result (${parsed.tool}):\n${serialized}` });
+      }
     }
 
-    const repos = await listPublicOwnedRepos(githubOwner).catch(() => []);
-    const context = repos.map((r) => `${r.name} (${r.language || 'n/a'}, ${r.license?.spdx_id || 'none'}, ${r.open_issues_count} open)`).join(', ');
-    const aiReply = await callAiJson(
-      `You are the owner's private GitHub engineering assistant inside Discord #owner-github. Respond in clear concise prose (plain text, not JSON). Live repos for ${githubOwner}: ${context}.`,
-      content
-    );
-    await message.reply(aiReply ? aiReply.slice(0, 1900) : 'Type `help`, `status`, `scan`, `prs`, or use `/gh`.');
+    if (!finalReply) {
+      finalReply =
+        toolsUsed.length > 0
+          ? `Finished running: ${toolsUsed.map((t) => `\`${t}\``).join(', ')}. Let me know if you want to continue.`
+          : 'Done.';
+    }
+
+    appendHistory(message.channel.id, content, finalReply);
+
+    const chunks = splitDiscordChunks(finalReply, 3900);
+    const footerText =
+      toolsUsed.length > 0
+        ? `Owner Sidekick · Actions: ${[...new Set(toolsUsed)].join(', ')}`
+        : 'Owner Sidekick · Type "clear" to reset memory';
+
+    for (let i = 0; i < chunks.length; i++) {
+      const embed = new EmbedBuilder()
+        .setColor(0x38bdf8)
+        .setDescription(chunks[i])
+        .setFooter({ text: chunks.length > 1 ? `${footerText} · Part ${i + 1}/${chunks.length}` : footerText });
+      if (i === 0) await message.reply({ embeds: [embed] });
+      else await message.channel.send({ embeds: [embed] });
+    }
+
+    for (const c of confirmations) {
+      const confirmEmbed = new EmbedBuilder()
+        .setColor(0xf59e0b)
+        .setTitle('⚠️ Confirm Destructive Action')
+        .setDescription(`${c.summary}\n\n*Expires in 5 minutes. Only the Owner can confirm.*`);
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`gh_confirm:${c.token}`).setLabel('Confirm').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`gh_cancel:${c.token}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
+      );
+      await message.channel.send({ embeds: [confirmEmbed], components: [row] });
+    }
   } catch (err) {
-    await message.reply(`GitHub console error: ${err.message}`);
+    await message.reply(`Sidekick error: ${err.message}`);
   }
   return true;
 }
 
-export async function initGithubOwner(client) {
+export async function initGithubOwner(client, deps = {}) {
+  if (deps.licenseApi) injectedLicenseApi = deps.licenseApi;
   const { guildId, githubOwner } = getEnvConfig();
   if (!guildId) return;
   const guild = await client.guilds.fetch(guildId);
   await ensureStrictOwnerGithubChannel(guild, client);
-  console.log(`[GitHubOwner] Ready — watching ${githubOwner} public repos every 3m`);
+  console.log(`[GitHubOwner] Owner AI Sidekick ready — watching ${githubOwner} public repos every 3m`);
 
   setTimeout(() => {
     pollIncomingPrs(client).catch((err) => console.error('[GitHubOwner] Initial poll error:', err.message));
