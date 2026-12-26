@@ -17,6 +17,7 @@ import {
   initGithubOwner
 } from './githubOwner.js';
 import { callLlmWithFallback } from './llmClient.js';
+import { shouldPurgeSupportQa } from './supportQaPurge.js';
 import {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -59,6 +60,7 @@ async function licenseApi(method, endpoint, body) {
 
 let activeUsersMsgId = null;
 let seededOnlineState = false;
+let lastSupportQaActivityAt = 0;
 const lastOnlineKeys = new Set();
 
 async function ensurePrivateOwnerChannel(guild, namePattern, createName, topic) {
@@ -614,6 +616,7 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMessageTyping,
     GatewayIntentBits.GuildModeration,
     GatewayIntentBits.MessageContent
   ]
@@ -651,7 +654,8 @@ client.once('ready', async () => {
   // Strict owner-only 🔒│owner-github PR pre-reviewer & command center
   initGithubOwner(client, { licenseApi }).catch((err) => console.error('[GitHubOwner] Init error:', err.message));
 
-  // Auto-purge 🤖│support-questions every 30 minutes (preserving the 1st intro embed)
+  // Auto-purge 🤖│support-questions only after 30 minutes of complete inactivity
+  // (resets on messages, bot replies, and typing events; preserves the 1st intro embed)
   setInterval(async () => {
     try {
       if (!GUILD_ID) return;
@@ -663,18 +667,22 @@ client.once('ready', async () => {
       if (msgs.size <= 1) return;
       const sorted = [...msgs.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
       const toDelete = sorted.slice(1); // Keep the very first intro embed
-      if (toDelete.length > 0) {
-        await qaCh.bulkDelete(toDelete, true).catch(async () => {
-          for (const m of toDelete) {
-            await m.delete().catch(() => {});
-          }
-        });
-        console.log(`[SupportQA] Auto-purged ${toDelete.length} message(s)`);
+      if (toDelete.length === 0) return;
+      const newestMessageMs = toDelete[toDelete.length - 1].createdTimestamp;
+      if (!shouldPurgeSupportQa({ lastActivityMs: lastSupportQaActivityAt, newestMessageMs })) {
+        return;
       }
+      await qaCh.bulkDelete(toDelete, true).catch(async () => {
+        for (const m of toDelete) {
+          await m.delete().catch(() => {});
+        }
+      });
+      lastSupportQaActivityAt = 0;
+      console.log(`[SupportQA] Auto-purged ${toDelete.length} message(s) after 30m inactivity`);
     } catch (err) {
       console.error('[SupportQA] Auto-purge error:', err.message);
     }
-  }, 30 * 60 * 1000);
+  }, 60 * 1000);
 });
 
 client.on('interactionCreate', async (interaction) => {
@@ -1664,6 +1672,14 @@ async function answerSupportQuestion(question, _isOwner = false, historyKey = nu
   return 'Kindly ask questions regarding this server.';
 }
 
+client.on('typingStart', (typing) => {
+  if (!typing?.guild || typing.user?.bot) return;
+  const chName = typing.channel?.name || '';
+  if (/support-questions/i.test(chName)) {
+    lastSupportQaActivityAt = Date.now();
+  }
+});
+
 client.on('messageCreate', async (message) => {
   if (message.author.bot || !message.guild) return;
   const chName = message.channel?.name || '';
@@ -1701,6 +1717,7 @@ client.on('messageCreate', async (message) => {
   if (await handleGithubChannelMessage(message, { licenseApi })) return;
 
   if (!/support-questions/i.test(chName)) return;
+  lastSupportQaActivityAt = Date.now();
   try {
     await message.channel.sendTyping();
     const isOwner = Boolean(OWNER_ID && message.author.id === OWNER_ID);
@@ -1722,6 +1739,7 @@ client.on('messageCreate', async (message) => {
         await message.channel.send({ embeds: [embed] });
       }
     }
+    lastSupportQaActivityAt = Date.now();
   } catch (err) {
     console.error('[SupportQA] Error:', err.message);
   }
