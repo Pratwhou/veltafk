@@ -1862,6 +1862,50 @@ function renderMultiAccountUI() {
   }
 }
 
+/* ---------- Portfolio Two-State Color Scheme Toggle ---------- */
+
+const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+const themeBtn = document.getElementById('btn-theme-toggle');
+const darkMql = window.matchMedia('(prefers-color-scheme: dark)');
+
+function getRenderedScheme() {
+  const c = schemeMeta?.content;
+  if (c === 'light' || c === 'dark') return c;
+  return darkMql.matches ? 'dark' : 'light';
+}
+
+function applyStoredScheme(val) {
+  if (!schemeMeta) return;
+  schemeMeta.content = val === 'light' || val === 'dark' ? val : 'light dark';
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeColorMeta) {
+    themeColorMeta.content = getRenderedScheme() === 'dark' ? '#0e0e0d' : '#f3efe7';
+  }
+}
+
+if (themeBtn) {
+  themeBtn.addEventListener('click', () => {
+    const target = getRenderedScheme() === 'dark' ? 'light' : 'dark';
+    const system = darkMql.matches ? 'dark' : 'light';
+    try {
+      if (target === system) {
+        localStorage.removeItem('color-scheme');
+        applyStoredScheme(null);
+      } else {
+        localStorage.setItem('color-scheme', target);
+        applyStoredScheme(target);
+      }
+    } catch {
+      applyStoredScheme(target);
+    }
+  });
+}
+
+window.addEventListener('storage', (e) => {
+  if (e.key === 'color-scheme') applyStoredScheme(e.newValue);
+});
+darkMql.addEventListener('change', () => applyStoredScheme(schemeMeta?.content));
+
 /* ---------- Initial Paint & Service Worker Registration ---------- */
 
 renderMultiAccountUI();

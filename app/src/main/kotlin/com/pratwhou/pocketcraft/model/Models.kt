@@ -61,7 +61,8 @@ data class AppConfig(
     ),
     val macros: List<String> = listOf("/home", "/spawn", "/bal", "/tpa", "/warp"),
     val commandLoops: List<CommandLoop> = emptyList(),
-    val afk: AfkSettings = AfkSettings()
+    val afk: AfkSettings = AfkSettings(),
+    val darkMode: Boolean = true
 )
 
 @Serializable
@@ -87,10 +88,20 @@ data class MsaCodePrompt(
     val expiresInSec: Int = 900
 )
 
+data class ChatSpan(
+    val text: String,
+    val colorRgb: Int? = null,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underlined: Boolean = false,
+    val strikethrough: Boolean = false
+)
+
 data class ChatLine(
     val id: String = UUID.randomUUID().toString(),
     val timestampMs: Long = System.currentTimeMillis(),
     val plain: String,
+    val spans: List<ChatSpan> = emptyList(),
     val isSystem: Boolean = false,
     val isError: Boolean = false,
     val keywordHit: String? = null
@@ -123,14 +134,46 @@ data class InventorySlot(
     val slot: Int,
     val itemId: Int,
     val count: Int,
-    val name: String = ""
+    val name: String = "",
+    val displaySpans: List<ChatSpan> = emptyList(),
+    val lore: List<String> = emptyList(),
+    val enchanted: Boolean = false,
+    val damage: Int = 0,
+    val maxDamage: Int = 0
+)
+
+data class PendingTpaPrompt(
+    val requester: String,
+    val rawText: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+data class OpenContainer(
+    val containerId: Int,
+    val title: String,
+    val titleSpans: List<ChatSpan> = emptyList(),
+    val slotCount: Int,
+    val slots: Map<Int, InventorySlot> = emptyMap(),
+    val isReadOnly: Boolean = false
+)
+
+data class ServerFormPrompt(
+    val formId: Int,
+    val title: String,
+    val content: String = "",
+    val buttons: List<String> = emptyList(),
+    val isModal: Boolean = false
 )
 
 data class MinimapGrid(
     val originX: Int = 0,
     val originZ: Int = 0,
     val size: Int = 0,
-    val colors: IntArray = IntArray(0)
+    val playerY: Int = 64,
+    val sliceMode: Boolean = true,
+    val colors: IntArray = IntArray(0),
+    val heights: IntArray = IntArray(0),
+    val cellTypes: ByteArray = ByteArray(0)
 )
 
 data class LogEntry(
@@ -204,7 +247,11 @@ data class PocketCraftUiState(
     val players: List<OnlinePlayer> = emptyList(),
     val entities: List<RadarEntity> = emptyList(),
     val minimap: MinimapGrid = MinimapGrid(),
+    val mapSliceMode: Boolean = true,
     val inventory: Map<Int, InventorySlot> = emptyMap(),
+    val openContainer: OpenContainer? = null,
+    val serverForm: ServerFormPrompt? = null,
+    val pendingTpa: PendingTpaPrompt? = null,
     val selectedHotbar: Int = 0,
     val radarPaused: Boolean = false,
     val sneaking: Boolean = false

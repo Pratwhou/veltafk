@@ -30,6 +30,8 @@ import com.pratwhou.pocketcraft.model.LogEntry
 import com.pratwhou.pocketcraft.model.MinimapGrid
 import com.pratwhou.pocketcraft.model.MsaCodePrompt
 import com.pratwhou.pocketcraft.model.OnlinePlayer
+import com.pratwhou.pocketcraft.model.OpenContainer
+import com.pratwhou.pocketcraft.model.PendingTpaPrompt
 import com.pratwhou.pocketcraft.model.PlayerStats
 import com.pratwhou.pocketcraft.model.PocketCraftUiState
 import com.pratwhou.pocketcraft.model.RadarEntity
@@ -37,6 +39,7 @@ import com.pratwhou.pocketcraft.model.SavedAccount
 import com.pratwhou.pocketcraft.model.SavedLicense
 import com.pratwhou.pocketcraft.model.ServerEdition
 import com.pratwhou.pocketcraft.model.ServerEntry
+import com.pratwhou.pocketcraft.model.ServerFormPrompt
 import com.pratwhou.pocketcraft.model.SessionSummary
 import com.pratwhou.pocketcraft.protocol.EngineCallbacks
 import com.pratwhou.pocketcraft.protocol.MinecraftClientEngine
@@ -71,7 +74,11 @@ object PocketCraftController {
         var players: List<OnlinePlayer> = emptyList(),
         var entities: List<RadarEntity> = emptyList(),
         var minimap: MinimapGrid = MinimapGrid(),
+        var mapSliceMode: Boolean = true,
         var inventory: Map<Int, InventorySlot> = emptyMap(),
+        var openContainer: OpenContainer? = null,
+        var serverForm: ServerFormPrompt? = null,
+        var pendingTpa: PendingTpaPrompt? = null,
         var selectedHotbar: Int = 0,
         var radarPaused: Boolean = false,
         var sneaking: Boolean = false,
@@ -178,7 +185,11 @@ object PocketCraftController {
                     players = selected.players,
                     entities = selected.entities,
                     minimap = selected.minimap,
+                    mapSliceMode = selected.mapSliceMode,
                     inventory = selected.inventory,
+                    openContainer = selected.openContainer,
+                    serverForm = selected.serverForm,
+                    pendingTpa = selected.pendingTpa,
                     selectedHotbar = selected.selectedHotbar,
                     radarPaused = selected.radarPaused,
                     sneaking = selected.sneaking
@@ -200,7 +211,11 @@ object PocketCraftController {
                     players = emptyList(),
                     entities = emptyList(),
                     minimap = MinimapGrid(),
+                    mapSliceMode = true,
                     inventory = emptyMap(),
+                    openContainer = null,
+                    serverForm = null,
+                    pendingTpa = null,
                     selectedHotbar = 0,
                     radarPaused = false,
                     sneaking = false
@@ -469,6 +484,9 @@ object PocketCraftController {
                         if (state == ConnectionState.DISCONNECTED) {
                             rec.players = emptyList()
                             rec.msaPrompt = null
+                            rec.openContainer = null
+                            rec.serverForm = null
+                            rec.pendingTpa = null
                         }
                         publishStateLocked(ctx)
                     }
@@ -528,6 +546,34 @@ object PocketCraftController {
                     synchronized(sessionsLock) {
                         rec.inventory = slots
                         if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onOpenContainer(container: OpenContainer?) {
+                    synchronized(sessionsLock) {
+                        rec.openContainer = container
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onServerForm(form: ServerFormPrompt?) {
+                    synchronized(sessionsLock) {
+                        rec.serverForm = form
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                }
+
+                override fun onPendingTpa(prompt: PendingTpaPrompt?) {
+                    synchronized(sessionsLock) {
+                        rec.pendingTpa = prompt
+                        if (activeSessionId == rec.id) publishStateLocked(ctx)
+                    }
+                    if (prompt != null) {
+                        PocketCraftService.postAlertNotification(
+                            ctx,
+                            "[${rec.server.accountLabel}] TPA Request",
+                            "${prompt.requester} wants to teleport to you"
+                        )
                     }
                 }
 
@@ -788,6 +834,56 @@ object PocketCraftController {
         }
     }
 
+    fun toggleMapSliceMode() {
+        synchronized(sessionsLock) {
+            val rec = activeSessionLocked() ?: return
+            val next = !rec.mapSliceMode
+            rec.mapSliceMode = next
+            rec.engine.setMapSliceMode(next)
+            publishStateLocked()
+        }
+    }
+
+    fun clickContainerSlot(containerId: Int, slot: Int, rightClick: Boolean = false, shiftClick: Boolean = false) {
+        currentEngine()?.clickContainerSlot(containerId, slot, rightClick, shiftClick)
+    }
+
+    fun swapInventorySlots(slotA: Int, slotB: Int) {
+        currentEngine()?.swapInventorySlots(slotA, slotB)
+    }
+
+    fun dropContainerSlot(containerId: Int, slot: Int, fullStack: Boolean = false) {
+        currentEngine()?.dropContainerSlot(containerId, slot, fullStack)
+    }
+
+    fun closeContainer(containerId: Int) {
+        synchronized(sessionsLock) {
+            activeSessionLocked()?.openContainer = null
+            publishStateLocked()
+        }
+        currentEngine()?.closeContainer(containerId)
+    }
+
+    fun submitServerForm(formId: Int, responseJson: String?) {
+        synchronized(sessionsLock) {
+            activeSessionLocked()?.serverForm = null
+            publishStateLocked()
+        }
+        currentEngine()?.submitServerForm(formId, responseJson)
+    }
+
+    fun dismissPendingTpa() {
+        synchronized(sessionsLock) {
+            activeSessionLocked()?.pendingTpa = null
+            publishStateLocked()
+        }
+    }
+
+    fun respondTpa(accept: Boolean) {
+        dismissPendingTpa()
+        currentEngine()?.sendChat(if (accept) "/tpaccept" else "/tpdeny")
+    }
+
     fun saveServer(entry: ServerEntry) {
         val cur = _uiState.value.config
         val nextServers = listOf(entry) + cur.servers.filterNot { it.id == entry.id }
@@ -856,6 +952,13 @@ object PocketCraftController {
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
         synchronized(sessionsLock) { sessions.values.forEach { it.engine.updateAfkSettings(nextAfk) } }
+    }
+
+    fun toggleDarkMode() {
+        val cur = _uiState.value.config
+        val nextCfg = cur.copy(darkMode = !cur.darkMode)
+        store?.saveConfig(nextCfg)
+        _uiState.update { it.copy(config = nextCfg) }
     }
 }
 

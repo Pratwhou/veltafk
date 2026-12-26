@@ -9,12 +9,14 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.google.android.gms.ads.MobileAds
 import com.pratwhou.pocketcraft.service.PocketCraftController
 import com.pratwhou.pocketcraft.ui.PocketCraftApp
 import com.pratwhou.pocketcraft.ui.theme.PocketCraftTheme
-
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,7 +48,20 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            PocketCraftTheme {
+            val state by PocketCraftController.uiState.collectAsState()
+            val darkMode = state.config.darkMode
+            LaunchedEffect(darkMode) {
+                val barStyle = if (darkMode) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+            PocketCraftTheme(darkTheme = darkMode) {
                 PocketCraftApp()
             }
         }

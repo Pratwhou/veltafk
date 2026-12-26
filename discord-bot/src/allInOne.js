@@ -186,7 +186,7 @@ export const allInOneCommands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addStringOption((o) => o.setName('title').setDescription('Embed title').setRequired(true))
     .addStringOption((o) => o.setName('description').setDescription('Embed body (use \\n for new lines)').setRequired(true))
-    .addStringOption((o) => o.setName('color').setDescription('Hex color e.g. #e5a00d'))
+    .addStringOption((o) => o.setName('color').setDescription('Hex color e.g. #EB5B34'))
     .addStringOption((o) => o.setName('footer').setDescription('Footer text'))
     .addStringOption((o) => o.setName('image').setDescription('Optional image URL'))
     .addChannelOption((o) => o.setName('channel').setDescription('Target channel (defaults to current)')),
@@ -203,7 +203,7 @@ export const allInOneCommands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
 ].map((c) => c.toJSON());
 
-async function sendModLog(guild, title, description, color = 0xe5a00d) {
+async function sendModLog(guild, title, description, color = 0xeb5b34) {
   if (!db.modlogChannelId || !guild) return;
   try {
     const ch = await guild.channels.fetch(db.modlogChannelId).catch(() => null);
@@ -220,7 +220,7 @@ function buildGiveawayEmbed(gw, ended = false, winners = []) {
     ? `**Winner(s):** ${winners.length ? winners.map((id) => `<@${id}>`).join(', ') : 'No valid entries'}\n**Hosted by:** <@${gw.hostId}>\n**Total Entries:** ${gw.entries.length}`
     : `Click **🎉 Join Giveaway** below to enter!\n\n• **Ends:** <t:${endSec}:R> (<t:${endSec}:f>)\n• **Winners:** ${gw.winnersCount}\n• **Hosted by:** <@${gw.hostId}>\n• **Entries:** ${gw.entries.length}`;
   return new EmbedBuilder()
-    .setColor(ended ? 0x5865f2 : 0xe5a00d)
+    .setColor(ended ? 0x5865f2 : 0xeb5b34)
     .setTitle(ended ? `🎉 Giveaway Ended — ${gw.prize}` : `🎉 GIVEAWAY — ${gw.prize}`)
     .setDescription(desc)
     .setFooter({ text: ended ? `Ended · ID: ${gw.messageId}` : `Ends at · ID: ${gw.messageId}` })
@@ -302,7 +302,7 @@ export function registerAllInOne(client) {
       member.guild,
       '📥 Member Joined',
       `${member} (\`${member.user.tag}\` · ID \`${member.id}\`)\nAccount created <t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`,
-      0x3ba55c
+      0x73d69a
     );
   });
 
@@ -333,7 +333,7 @@ export function registerAllInOne(client) {
       newMsg.guild,
       '✏️ Message Edited',
       `**Author:** ${newMsg.author}\n**Channel:** ${newMsg.channel}\n**Before:** ${(oldMsg.content || '—').slice(0, 400)}\n**After:** ${(newMsg.content || '—').slice(0, 400)}`,
-      0xe5a00d
+      0xeb5b34
     );
   });
 
@@ -453,7 +453,7 @@ export function registerAllInOne(client) {
           if (old) await old.delete().catch(() => {});
         }
         const sent = await message.channel.send({
-          embeds: [new EmbedBuilder().setColor(0xe5a00d).setDescription(`📌 ${sticky.text}`)]
+          embeds: [new EmbedBuilder().setColor(0xeb5b34).setDescription(`📌 ${sticky.text}`)]
         }).catch(() => null);
         if (sent) {
           sticky.lastMessageId = sent.id;
@@ -524,7 +524,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const count = db.warnings[user.id].length;
     await user.send(`⚠️ You were warned in **${guild.name}**: ${reason} (Total warnings: ${count})`).catch(() => {});
     await interaction.reply({ content: `⚠️ Warned **${user.tag}** (${count} total warning${count === 1 ? '' : 's'}): *${reason}*` });
-    sendModLog(guild, '⚠️ Member Warned', `**User:** ${user}\n**By:** ${interaction.user}\n**Reason:** ${reason}\n**Total Warnings:** ${count}`, 0xe5a00d);
+    sendModLog(guild, '⚠️ Member Warned', `**User:** ${user}\n**By:** ${interaction.user}\n**Reason:** ${reason}\n**Total Warnings:** ${count}`, 0xeb5b34);
     return true;
   }
 
@@ -533,7 +533,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const list = db.warnings[user.id] || [];
     const lines = list.map((w, i) => `**#${i + 1}** — ${w.reason} *(by <@${w.by}> · <t:${Math.floor(w.at / 1000)}:R>)*`);
     const embed = new EmbedBuilder()
-      .setColor(0xe5a00d)
+      .setColor(0xeb5b34)
       .setTitle(`⚠️ Warnings for ${user.tag}`)
       .setDescription(lines.length ? lines.join('\n') : 'No warnings on record.');
     await interaction.reply({ embeds: [embed], ephemeral: true });
@@ -554,7 +554,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const reason = interaction.options.getString('reason') || 'Unbanned via VeltLauncher';
     await guild.members.unban(uid, reason);
     await interaction.reply({ content: `✅ Unbanned user ID \`${uid}\` (${reason}).` });
-    sendModLog(guild, '✅ Member Unbanned', `**User ID:** \`${uid}\`\n**By:** ${interaction.user}\n**Reason:** ${reason}`, 0x3ba55c);
+    sendModLog(guild, '✅ Member Unbanned', `**User ID:** \`${uid}\`\n**By:** ${interaction.user}\n**Reason:** ${reason}`, 0x73d69a);
     return true;
   }
 
@@ -589,7 +589,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const warns = (db.warnings[user.id] || []).length;
     const roles = member ? member.roles.cache.filter((r) => r.id !== guild.id).map((r) => `${r}`).slice(0, 15).join(' ') || 'None' : '—';
     const embed = new EmbedBuilder()
-      .setColor(0xe5a00d)
+      .setColor(0xeb5b34)
       .setTitle(`👤 ${user.tag}`)
       .setThumbnail(user.displayAvatarURL({ size: 256 }))
       .addFields(
@@ -646,7 +646,7 @@ export async function handleAllInOneCommand(interaction, client) {
     if (remW) db.automod.bannedWords = db.automod.bannedWords.filter((w) => w !== remW.toLowerCase());
     saveData();
     const embed = new EmbedBuilder()
-      .setColor(0xe5a00d)
+      .setColor(0xeb5b34)
       .setTitle('🛡️ VeltLauncher AutoMod Settings')
       .addFields(
         { name: 'Anti-Invite', value: db.automod.antiInvite ? '✅ ON' : '❌ OFF', inline: true },
@@ -728,7 +728,7 @@ export async function handleAllInOneCommand(interaction, client) {
       roles.map((r) => new ButtonBuilder().setCustomId(`rolebtn_${r.id}`).setLabel(r.name).setStyle(ButtonStyle.Secondary))
     );
     const embed = new EmbedBuilder()
-      .setColor(0xe5a00d)
+      .setColor(0xeb5b34)
       .setTitle(title)
       .setDescription(desc)
       .setFooter({ text: 'Click a button below to add or remove a role' });
@@ -740,13 +740,13 @@ export async function handleAllInOneCommand(interaction, client) {
   if (commandName === 'embed') {
     const title = interaction.options.getString('title', true);
     const desc = interaction.options.getString('description', true).replace(/\\n/g, '\n');
-    const colorHex = interaction.options.getString('color') || '#e5a00d';
+    const colorHex = interaction.options.getString('color') || '#EB5B34';
     const footer = interaction.options.getString('footer');
     const image = interaction.options.getString('image');
     const ch = interaction.options.getChannel('channel') || interaction.channel;
     const colorNum = parseInt(colorHex.replace('#', ''), 16);
     const embed = new EmbedBuilder()
-      .setColor(Number.isNaN(colorNum) ? 0xe5a00d : colorNum)
+      .setColor(Number.isNaN(colorNum) ? 0xeb5b34 : colorNum)
       .setTitle(title)
       .setDescription(desc)
       .setTimestamp();
@@ -760,7 +760,7 @@ export async function handleAllInOneCommand(interaction, client) {
   if (commandName === 'sticky-set') {
     const text = interaction.options.getString('message', true);
     const sent = await interaction.channel.send({
-      embeds: [new EmbedBuilder().setColor(0xe5a00d).setDescription(`📌 ${text}`)]
+      embeds: [new EmbedBuilder().setColor(0xeb5b34).setDescription(`📌 ${text}`)]
     });
     db.stickies[interaction.channel.id] = { text, lastMessageId: sent.id };
     saveData();

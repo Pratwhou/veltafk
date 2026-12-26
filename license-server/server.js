@@ -9,6 +9,9 @@ const PORT = Number(process.env.PORT) || 4000;
 const ADMIN_SECRET = (process.env.ADMIN_SECRET || 'veltafk-admin-2026').trim();
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'licenses.json');
+const DEFAULT_MAX_DEVICES = 2;
+const ACTIVE_WINDOW_MS = 120_000;
+const MAX_AUDIT_ENTRIES = 100;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -16,12 +19,15 @@ function loadDb() {
   try {
     if (fs.existsSync(DB_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-      if (parsed && Array.isArray(parsed.keys)) return parsed;
+      if (parsed && Array.isArray(parsed.keys)) {
+        if (!Array.isArray(parsed.auditLog)) parsed.auditLog = [];
+        return parsed;
+      }
     }
   } catch (e) {
     console.error('[DB] Load error:', e.message);
   }
-  return { keys: [] };
+  return { keys: [], auditLog: [] };
 }
 
 let db = loadDb();
@@ -34,9 +40,28 @@ function saveDb() {
   }
 }
 
+function recordAudit(action, key, detail = '') {
+  if (!Array.isArray(db.auditLog)) db.auditLog = [];
+  db.auditLog.unshift({
+    ts: Date.now(),
+    action: String(action || 'EVENT'),
+    key: key ? String(key) : null,
+    detail: String(detail || '').slice(0, 240)
+  });
+  if (db.auditLog.length > MAX_AUDIT_ENTRIES) {
+    db.auditLog.length = MAX_AUDIT_ENTRIES;
+  }
+}
+
 function generateKeyCode() {
   const seg = () => crypto.randomBytes(2).toString('hex').toUpperCase();
   return `VELT-${seg()}-${seg()}-${seg()}`;
+}
+
+function roundUsd(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.round(n * 100) / 100;
 }
 
 function durationToMs(amount, unit) {
@@ -53,13 +78,43 @@ function durationToMs(amount, unit) {
 
 function isKeyExpired(rec) {
   if (rec.lifetime) return false;
-  if (!rec.expiresAt) return false; // Not activated yet (starts on first activation)
+  if (!rec.expiresAt) return false;
   return Date.now() > rec.expiresAt;
+}
+
+function pruneActiveDevices(rec, now = Date.now()) {
+  if (!rec.activeDevices || typeof rec.activeDevices !== 'object' || Array.isArray(rec.activeDevices)) {
+    rec.activeDevices = {};
+    if (rec.deviceId && rec.lastSeen && now - rec.lastSeen < ACTIVE_WINDOW_MS) {
+      rec.activeDevices[rec.deviceId] = {
+        lastSeen: rec.lastSeen,
+        platform: rec.platform || 'app',
+        appVersion: rec.appVersion || null,
+        mcUsername: rec.mcUsername || null,
+        serverHost: rec.serverHost || null,
+        connectionState: rec.connectionState || 'ACTIVE',
+        lastIp: rec.lastIp || null
+      };
+    }
+  }
+  for (const [id, info] of Object.entries(rec.activeDevices)) {
+    if (!info || now - (info.lastSeen || 0) >= ACTIVE_WINDOW_MS) {
+      delete rec.activeDevices[id];
+    }
+  }
+  return rec.activeDevices;
+}
+
+function getMaxDevices(rec) {
+  const n = Number(rec.maxDevices);
+  return Number.isInteger(n) && n >= 1 ? Math.min(10, n) : DEFAULT_MAX_DEVICES;
 }
 
 function formatKeyForAdmin(rec) {
   const now = Date.now();
-  const online = Boolean(rec.lastSeen && now - rec.lastSeen < 120_000 && !rec.revoked && !isKeyExpired(rec));
+  const activeMap = pruneActiveDevices(rec, now);
+  const activeEntries = Object.entries(activeMap).map(([deviceId, info]) => ({ deviceId, ...info }));
+  const online = Boolean(activeEntries.length > 0 && !rec.revoked && !isKeyExpired(rec));
   const status = rec.revoked
     ? 'revoked'
     : isKeyExpired(rec)
@@ -67,14 +122,38 @@ function formatKeyForAdmin(rec) {
     : rec.activatedAt
     ? 'active'
     : 'unused';
-  return { ...rec, adFree: rec.adFree !== false, online, status };
+  return {
+    ...rec,
+    priceUsd: roundUsd(rec.priceUsd || 0),
+    planName: rec.planName || '',
+    maxDevices: getMaxDevices(rec),
+    activeDeviceCount: activeEntries.length,
+    activeSessions: activeEntries,
+    adFree: rec.adFree !== false,
+    online,
+    status
+  };
+}
+
+function buildStats(list) {
+  const activeSessionsTotal = list.reduce((sum, k) => sum + Number(k.activeDeviceCount || 0), 0);
+  const estimatedRevenueUsd = roundUsd(list.reduce((sum, k) => sum + roundUsd(k.priceUsd || 0), 0));
+  return {
+    total: list.length,
+    online: list.filter((k) => k.online).length,
+    activeSessionsTotal,
+    active: list.filter((k) => k.status === 'active').length,
+    unused: list.filter((k) => k.status === 'unused').length,
+    expired: list.filter((k) => k.status === 'expired').length,
+    revoked: list.filter((k) => k.status === 'revoked').length,
+    estimatedRevenueUsd
+  };
 }
 
 const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// CORS for local/mobile clients
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Secret');
@@ -91,7 +170,6 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-// Health check
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'veltafk-license' }));
 
 // ---------- PUBLIC CLIENT ENDPOINTS (Android & PC Apps) ----------
@@ -115,15 +193,11 @@ app.post('/api/activate', (req, res) => {
     return res.status(403).json({ valid: false, reason: 'This key has been revoked by the owner.' });
   }
 
-  // Device lock check
-  if (rec.deviceId && rec.deviceId !== deviceId) {
-    return res.status(403).json({ valid: false, reason: 'Key is already bound to another device. Ask the owner to reset HWID.' });
-  }
-
   const now = Date.now();
+  let firstActivation = false;
   if (!rec.activatedAt) {
+    firstActivation = true;
     rec.activatedAt = now;
-    rec.deviceId = deviceId;
     if (!rec.lifetime) {
       rec.expiresAt = now + (rec.durationMs || 86_400_000);
     }
@@ -134,11 +208,37 @@ app.post('/api/activate', (req, res) => {
     return res.status(403).json({ valid: false, reason: 'This license key has expired.' });
   }
 
+  const activeMap = pruneActiveDevices(rec, now);
+  const maxDevices = getMaxDevices(rec);
+  const alreadyActive = Boolean(activeMap[deviceId]);
+  if (!alreadyActive && Object.keys(activeMap).length >= maxDevices) {
+    saveDb();
+    return res.status(403).json({
+      valid: false,
+      reason: `This key is already active on ${maxDevices} devices simultaneously. Close the app on another device or wait ~2 minutes and try again.`
+    });
+  }
+
+  const lastIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
+  const prev = activeMap[deviceId] || {};
+  activeMap[deviceId] = {
+    lastSeen: now,
+    platform,
+    appVersion,
+    mcUsername: mcUsername || prev.mcUsername || null,
+    serverHost: prev.serverHost || null,
+    connectionState: prev.connectionState || 'ACTIVE',
+    lastIp
+  };
+  rec.deviceId = deviceId;
   rec.lastSeen = now;
   rec.platform = platform;
   rec.appVersion = appVersion;
   if (mcUsername) rec.mcUsername = mcUsername;
-  rec.lastIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
+  rec.lastIp = lastIp;
+  if (firstActivation) {
+    recordAudit('ACTIVATE', rec.key, `First activation on ${platform} v${appVersion}${mcUsername ? ` (${mcUsername})` : ''}`);
+  }
   saveDb();
 
   return res.json({
@@ -148,6 +248,8 @@ app.post('/api/activate', (req, res) => {
     adFree: rec.adFree !== false,
     expiresAt: rec.expiresAt || null,
     durationLabel: rec.durationLabel,
+    maxDevices,
+    activeDeviceCount: Object.keys(activeMap).length,
     note: rec.note || ''
   });
 });
@@ -159,17 +261,39 @@ app.post('/api/heartbeat', (req, res) => {
   const serverHost = String(req.body?.serverHost || '').trim();
   const connectionState = String(req.body?.connectionState || 'IDLE').trim();
 
+  if (!rawKey || !deviceId) {
+    return res.status(400).json({ valid: false, reason: 'Missing license key or device ID.' });
+  }
+
   const rec = db.keys.find((k) => k.key === rawKey);
   if (!rec) return res.status(404).json({ valid: false, reason: 'License key no longer exists.' });
   if (rec.revoked) return res.status(403).json({ valid: false, reason: 'License key was revoked.' });
-  if (rec.deviceId && deviceId && rec.deviceId !== deviceId) {
-    return res.status(403).json({ valid: false, reason: 'Key bound to another device.' });
-  }
   if (isKeyExpired(rec)) {
     return res.status(403).json({ valid: false, reason: 'License key has expired.' });
   }
 
-  rec.lastSeen = Date.now();
+  const now = Date.now();
+  const activeMap = pruneActiveDevices(rec, now);
+  const maxDevices = getMaxDevices(rec);
+  if (!activeMap[deviceId] && Object.keys(activeMap).length >= maxDevices) {
+    saveDb();
+    return res.status(403).json({
+      valid: false,
+      reason: `This key is already active on ${maxDevices} devices simultaneously. Close the app on another device first.`
+    });
+  }
+
+  const prev = activeMap[deviceId] || {};
+  activeMap[deviceId] = {
+    lastSeen: now,
+    platform: prev.platform || rec.platform || 'app',
+    appVersion: prev.appVersion || rec.appVersion || null,
+    mcUsername: mcUsername || prev.mcUsername || null,
+    serverHost: serverHost || null,
+    connectionState,
+    lastIp: prev.lastIp || rec.lastIp || null
+  };
+  rec.lastSeen = now;
   if (mcUsername) rec.mcUsername = mcUsername;
   rec.serverHost = serverHost || null;
   rec.connectionState = connectionState;
@@ -180,7 +304,9 @@ app.post('/api/heartbeat', (req, res) => {
     lifetime: Boolean(rec.lifetime),
     adFree: rec.adFree !== false,
     expiresAt: rec.expiresAt || null,
-    durationLabel: rec.durationLabel
+    durationLabel: rec.durationLabel,
+    maxDevices,
+    activeDeviceCount: Object.keys(activeMap).length
   });
 });
 
@@ -188,49 +314,62 @@ app.post('/api/heartbeat', (req, res) => {
 
 app.get('/api/admin/keys', requireAdmin, (_req, res) => {
   const list = db.keys.map(formatKeyForAdmin).sort((a, b) => (b.lastSeen || b.createdAt) - (a.lastSeen || a.createdAt));
-  const stats = {
-    total: list.length,
-    online: list.filter((k) => k.online).length,
-    active: list.filter((k) => k.status === 'active').length,
-    unused: list.filter((k) => k.status === 'unused').length,
-    expired: list.filter((k) => k.status === 'expired').length,
-    revoked: list.filter((k) => k.status === 'revoked').length
-  };
-  res.json({ stats, keys: list });
+  const stats = buildStats(list);
+  res.json({ stats, keys: list, auditLog: (db.auditLog || []).slice(0, 60) });
 });
 
 app.post('/api/admin/keys', requireAdmin, (req, res) => {
   const note = String(req.body?.note || '').trim();
   const unit = String(req.body?.unit || 'days').trim();
-  const amount = Number(req.body?.amount || 1);
+  const amount = Math.max(1, Number(req.body?.amount || 1));
   const lifetime = unit === 'lifetime' || Boolean(req.body?.lifetime);
   const adFree = req.body?.adFree !== false;
+  const priceUsd = roundUsd(req.body?.priceUsd || 0);
+  const planName = String(req.body?.planName || '').trim().slice(0, 48);
+  const maxDevicesRaw = Number(req.body?.maxDevices);
+  const maxDevices = Number.isInteger(maxDevicesRaw) && maxDevicesRaw >= 1 ? Math.min(10, maxDevicesRaw) : DEFAULT_MAX_DEVICES;
+  const countRaw = Number(req.body?.count);
+  const count = Number.isInteger(countRaw) && countRaw >= 1 ? Math.min(25, countRaw) : 1;
   const durationMs = lifetime ? null : durationToMs(amount, unit);
   const durationLabel = lifetime ? 'Lifetime' : `${amount} ${unit}`;
 
-  const rec = {
-    key: generateKeyCode(),
-    note,
-    lifetime,
-    adFree,
-    durationMs,
-    durationLabel,
-    createdAt: Date.now(),
-    activatedAt: null,
-    expiresAt: null,
-    deviceId: null,
-    mcUsername: null,
-    platform: null,
-    appVersion: null,
-    serverHost: null,
-    connectionState: null,
-    lastSeen: null,
-    lastIp: null,
-    revoked: false
-  };
-  db.keys.unshift(rec);
+  const created = [];
+  for (let i = 0; i < count; i++) {
+    const rec = {
+      key: generateKeyCode(),
+      note: count > 1 && note ? `${note} #${i + 1}` : note,
+      planName,
+      priceUsd,
+      lifetime,
+      adFree,
+      maxDevices,
+      durationMs,
+      durationLabel,
+      createdAt: Date.now(),
+      activatedAt: null,
+      expiresAt: null,
+      deviceId: null,
+      activeDevices: {},
+      mcUsername: null,
+      platform: null,
+      appVersion: null,
+      serverHost: null,
+      connectionState: null,
+      lastSeen: null,
+      lastIp: null,
+      revoked: false
+    };
+    db.keys.unshift(rec);
+    created.push(formatKeyForAdmin(rec));
+  }
+
+  recordAudit(
+    count > 1 ? 'BATCH_CREATE' : 'CREATE_KEY',
+    count > 1 ? `${count} keys` : created[0].key,
+    `${planName || durationLabel}${priceUsd > 0 ? ` · $${priceUsd.toFixed(2)}` : ''}${note ? ` · ${note}` : ''}`
+  );
   saveDb();
-  res.status(201).json({ key: formatKeyForAdmin(rec) });
+  res.status(201).json({ key: created[0], keys: created });
 });
 
 app.patch('/api/admin/keys/:key', requireAdmin, (req, res) => {
@@ -238,55 +377,140 @@ app.patch('/api/admin/keys/:key', requireAdmin, (req, res) => {
   const rec = db.keys.find((k) => k.key === code);
   if (!rec) return res.status(404).json({ error: 'Key not found' });
 
-  if (typeof req.body?.revoked === 'boolean') rec.revoked = req.body.revoked;
-  if (typeof req.body?.adFree === 'boolean') rec.adFree = req.body.adFree;
-  if (typeof req.body?.note === 'string') rec.note = req.body.note.trim();
-  if (req.body?.resetDevice === true) rec.deviceId = null;
+  const changes = [];
+  if (typeof req.body?.revoked === 'boolean' && req.body.revoked !== Boolean(rec.revoked)) {
+    rec.revoked = req.body.revoked;
+    recordAudit(rec.revoked ? 'REVOKE' : 'UNREVOKE', rec.key, rec.note || '');
+  }
+  if (typeof req.body?.adFree === 'boolean' && req.body.adFree !== (rec.adFree !== false)) {
+    rec.adFree = req.body.adFree;
+    recordAudit('ADS_MODE', rec.key, rec.adFree ? 'Switched to Ad-Free Pro' : 'Switched to With Ads');
+  }
+  if (typeof req.body?.note === 'string') {
+    rec.note = req.body.note.trim();
+    changes.push('note');
+  }
+  if (typeof req.body?.planName === 'string') {
+    rec.planName = req.body.planName.trim().slice(0, 48);
+    changes.push('plan');
+  }
+  if (req.body?.priceUsd !== undefined && req.body?.priceUsd !== '') {
+    rec.priceUsd = roundUsd(req.body.priceUsd);
+    changes.push(`$${rec.priceUsd.toFixed(2)}`);
+  }
+  if (req.body?.maxDevices !== undefined) {
+    const md = Number(req.body.maxDevices);
+    if (Number.isInteger(md) && md >= 1) {
+      rec.maxDevices = Math.min(10, md);
+      changes.push(`max=${rec.maxDevices}`);
+    }
+  }
+  if (req.body?.resetDevice === true) {
+    rec.deviceId = null;
+    rec.activeDevices = {};
+    recordAudit('KICK_ALL_SESSIONS', rec.key, 'Cleared all active device sessions');
+  }
+  if (typeof req.body?.kickDeviceId === 'string' && req.body.kickDeviceId.trim()) {
+    const devId = req.body.kickDeviceId.trim();
+    const activeMap = pruneActiveDevices(rec);
+    if (activeMap[devId]) {
+      const label = activeMap[devId].mcUsername || activeMap[devId].platform || devId.slice(0, 12);
+      delete activeMap[devId];
+      if (rec.deviceId === devId) rec.deviceId = null;
+      recordAudit('KICK_DEVICE', rec.key, `Kicked session ${label}`);
+    }
+  }
 
-  // Modify duration/expiry dynamically (e.g. 1 minute, 2 days, 1 year, lifetime)
+  const extendDays = Number(req.body?.extendDays || 0);
+  const extendHours = Number(req.body?.extendHours || 0);
+  const extendMs = (Number.isFinite(extendDays) && extendDays > 0 ? extendDays * 86_400_000 : 0) +
+    (Number.isFinite(extendHours) && extendHours > 0 ? extendHours * 3_600_000 : 0);
+  if (extendMs > 0 && !rec.lifetime) {
+    if (rec.activatedAt) {
+      rec.expiresAt = Math.max(Date.now(), rec.expiresAt || Date.now()) + extendMs;
+    } else {
+      rec.durationMs = (rec.durationMs || 0) + extendMs;
+      rec.durationLabel = `${Math.round(rec.durationMs / 86_400_000 * 10) / 10} days`;
+    }
+    rec.revoked = false;
+    const extLabel = [extendDays > 0 ? `+${extendDays}d` : '', extendHours > 0 ? `+${extendHours}h` : ''].filter(Boolean).join(' ');
+    recordAudit('EXTEND_TIME', rec.key, `Extended ${extLabel}`);
+  }
+
   if (req.body?.unit) {
     const unit = String(req.body.unit);
-    const amount = Number(req.body.amount || 1);
+    const amount = Math.max(1, Number(req.body.amount || 1));
     if (unit === 'lifetime') {
       rec.lifetime = true;
       rec.durationMs = null;
       rec.expiresAt = null;
       rec.durationLabel = 'Lifetime';
       rec.revoked = false;
+      recordAudit('SET_DURATION', rec.key, 'Set to Lifetime');
     } else {
       const ms = durationToMs(amount, unit);
       rec.lifetime = false;
       rec.durationMs = ms;
       rec.durationLabel = `${amount} ${unit}`;
       if (rec.activatedAt) {
-        // Reset expiry relative to NOW so modifying an active/expired key immediately applies!
         rec.expiresAt = Date.now() + ms;
       }
       rec.revoked = false;
+      recordAudit('SET_DURATION', rec.key, `Reset duration to ${rec.durationLabel}`);
     }
+  } else if (changes.length > 0 && !req.body?.kickDeviceId && req.body?.resetDevice !== true && !(extendMs > 0)) {
+    recordAudit('EDIT_KEY', rec.key, changes.join(', '));
   }
 
   saveDb();
   res.json({ key: formatKeyForAdmin(rec) });
 });
 
+app.get('/api/admin/export', requireAdmin, (_req, res) => {
+  const list = db.keys.map(formatKeyForAdmin);
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    stats: buildStats(list),
+    keys: list
+  };
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="veltlauncher-licenses-backup.json"');
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+app.post('/api/admin/purge-inactive', requireAdmin, (req, res) => {
+  const target = String(req.body?.status || 'expired').toLowerCase();
+  const before = db.keys.length;
+  db.keys = db.keys.filter((rec) => {
+    const formatted = formatKeyForAdmin(rec);
+    if (target === 'expired') return formatted.status !== 'expired';
+    if (target === 'revoked') return formatted.status !== 'revoked';
+    if (target === 'both') return formatted.status !== 'expired' && formatted.status !== 'revoked';
+    return true;
+  });
+  const removed = before - db.keys.length;
+  recordAudit('PURGE_INACTIVE', null, `Removed ${removed} ${target} key(s)`);
+  saveDb();
+  res.json({ removed });
+});
+
 app.delete('/api/admin/keys/:key', requireAdmin, (req, res) => {
   const code = String(req.params.key || '').trim().toUpperCase();
   const before = db.keys.length;
+  const target = db.keys.find((k) => k.key === code);
   db.keys = db.keys.filter((k) => k.key !== code);
   if (db.keys.length === before) return res.status(404).json({ error: 'Key not found' });
+  recordAudit('DELETE_KEY', code, target?.note || '');
   saveDb();
   res.json({ deleted: true });
 });
 
-// Serve Admin Console at root
 app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[VeltLauncher License] Running on http://localhost:${PORT}`);
-  // Mutual 4-minute keep-alive ping to keep VeltLauncher Discord bot awake 24/7 on Render
   const botUrl = (process.env.BOT_KEEPALIVE_URL || 'https://veltclient-bot.onrender.com/').trim();
   if (botUrl) {
     setInterval(() => {

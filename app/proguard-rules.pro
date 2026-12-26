@@ -17,7 +17,9 @@
 -keep class org.geysermc.mcprotocollib.** { *; }
 -keep class org.cloudburstmc.** { *; }
 -keep class io.netty.** { *; }
+-keep class io.airlift.** { *; }
 -dontwarn io.netty.**
+-dontwarn io.airlift.**
 -dontwarn org.geysermc.mcprotocollib.**
 -dontwarn org.cloudburstmc.**
 -dontwarn net.kyori.**

@@ -26,11 +26,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
-import com.pratwhou.pocketcraft.ui.theme.CanvasBg
-import com.pratwhou.pocketcraft.ui.theme.Hairline
-import com.pratwhou.pocketcraft.ui.theme.InkMuted
-import com.pratwhou.pocketcraft.ui.theme.WarmAmber
-import com.pratwhou.pocketcraft.ui.theme.WarmAmberBg
+import com.pratwhou.pocketcraft.ui.theme.VeltTheme
 
 /**
  * Google AdMob Banner shown ONLY in Free Mode.
@@ -45,12 +41,13 @@ object VeltAdIds {
 @Composable
 fun AdMobBannerBar(onRemoveAds: () -> Unit) {
     val context = LocalContext.current
+    val c = VeltTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CanvasBg)
+            .background(c.canvas)
     ) {
-        HorizontalDivider(thickness = 1.dp, color = Hairline)
+        HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -58,10 +55,10 @@ fun AdMobBannerBar(onRemoveAds: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Free Version · Supported by Ads", color = InkMuted, fontSize = 10.sp)
+            Text("FREE VERSION · SUPPORTED BY ADS", color = c.inkMuted, fontSize = 9.5.sp)
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(2.dp))
                     .clickable {
                         runCatching {
                             context.startActivity(
@@ -71,14 +68,14 @@ fun AdMobBannerBar(onRemoveAds: () -> Unit) {
                         }
                         onRemoveAds()
                     },
-                color = WarmAmberBg,
-                border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(5.dp)
+                color = c.accentBg,
+                border = BorderStroke(1.dp, c.accent.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(2.dp)
             ) {
                 Text(
-                    text = "Buy Ad-Free",
-                    color = WarmAmber,
-                    fontSize = 10.sp,
+                    text = "BUY AD-FREE",
+                    color = c.accent,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )

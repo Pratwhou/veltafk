@@ -103,7 +103,7 @@ async function ensurePrivateOwnerChannel(guild, namePattern, createName, topic) 
   return ch;
 }
 
-async function logAdminAudit(title, description, color = 0xe5a00d) {
+async function logAdminAudit(title, description, color = 0xeb5b34) {
   try {
     if (!GUILD_ID) return;
     const guild = await client.guilds.fetch(GUILD_ID);
@@ -168,7 +168,7 @@ async function syncActiveUsersChannel() {
       const liveNow = isActuallyOnline(k);
       if (liveNow && !lastOnlineKeys.has(k.key)) {
         const who = k.mcUsername || k.note || k.key;
-        logAdminAudit('🟢 User Connected to Server', `**${who}** (\`${k.key}\`) joined \`${k.serverHost || 'Minecraft'}\`.`, 0x3ba55c);
+        logAdminAudit('🟢 User Connected to Server', `**${who}** (\`${k.key}\`) joined \`${k.serverHost || 'Minecraft'}\`.`, 0x73d69a);
       } else if (!liveNow && lastOnlineKeys.has(k.key)) {
         const who = k.mcUsername || k.note || k.key;
         logAdminAudit('⚫ User Disconnected', `**${who}** (\`${k.key}\`) left the server.`, 0x747f8d);
@@ -214,7 +214,7 @@ async function syncActiveUsersChannel() {
   }
 
   const embed = new EmbedBuilder()
-    .setColor(0xe5a00d)
+    .setColor(0xeb5b34)
     .setTitle('👥 VeltLauncher Users Directory')
     .setDescription(sections.join('\n\n'))
     .setFooter({ text: `Total Keys: ${s.total} · Auto-refreshes every 60s · Audit log in #📜│admin-logs` })
@@ -327,18 +327,18 @@ function buildTicketTranscriptHtml(guild, ch, ordered, actorTag, reason) {
 <meta charset="utf-8">
 <title>VeltLauncher Ticket Transcript — #${escapeHtml(ch.name)}</title>
 <style>
-  body { background:#0D0E12; color:#F2F3F5; font-family:Inter,Segoe UI,system-ui,sans-serif; margin:0; padding:24px; }
+  body { background:#0E0E0D; color:#F2F3F5; font-family:Inter,Segoe UI,system-ui,sans-serif; margin:0; padding:24px; }
   .wrap { max-width:920px; margin:0 auto; }
-  .hdr { background:#14161D; border:1px solid #262A36; border-left:4px solid #E5A00D; border-radius:12px; padding:18px 20px; margin-bottom:18px; }
-  .hdr h1 { margin:0 0 8px; font-size:20px; color:#E5A00D; }
+  .hdr { background:#151513; border:1px solid #2B2A25; border-left:4px solid #EB5B34; border-radius:12px; padding:18px 20px; margin-bottom:18px; }
+  .hdr h1 { margin:0 0 8px; font-size:20px; color:#EB5B34; }
   .hdr .info { font-size:13px; color:#A8B0C2; line-height:1.6; }
-  .msg { background:#14161D; border:1px solid #1F2330; border-radius:10px; padding:12px 15px; margin-bottom:10px; }
+  .msg { background:#151513; border:1px solid #1F2330; border-radius:10px; padding:12px 15px; margin-bottom:10px; }
   .meta { display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:13px; }
   .author { font-weight:700; color:#F7B731; }
-  .badge { background:#E5A00D; color:#0D0E12; font-size:10px; font-weight:800; padding:1px 6px; border-radius:4px; }
+  .badge { background:#EB5B34; color:#0E0E0D; font-size:10px; font-weight:800; padding:1px 6px; border-radius:4px; }
   .ts { color:#7E8699; font-size:12px; margin-left:auto; }
   .msg-text { font-size:14px; line-height:1.5; word-break:break-word; }
-  .embed { background:#1A1D27; border-left:3px solid #E5A00D; padding:8px 12px; border-radius:6px; margin-top:6px; font-size:13px; }
+  .embed { background:#1B1A17; border-left:3px solid #EB5B34; padding:8px 12px; border-radius:6px; margin-top:6px; font-size:13px; }
   .embed-title { font-weight:700; color:#FFFFFF; margin-bottom:4px; }
   .embed-desc { color:#C6CCD8; }
   .embed-field { color:#C6CCD8; margin-top:4px; }
@@ -378,7 +378,7 @@ async function saveTicketTranscript(guild, ch, actorUser, reason = '', isClosing
   if (logsCh) {
     const logFile = new AttachmentBuilder(htmlBuf, { name: fileName });
     const logEmbed = new EmbedBuilder()
-      .setColor(isClosing ? 0x34c759 : 0xe5a00d)
+      .setColor(isClosing ? 0x73d69a : 0xeb5b34)
       .setTitle(isClosing ? '🔒 Ticket Closed · Transcript Saved' : '📄 Ticket Transcript Saved')
       .addFields(
         { name: 'Ticket Channel', value: `#${ch.name}`, inline: true },
@@ -406,7 +406,7 @@ async function closeTicketChannel(guild, ch, actorUser, { saveTranscript = true,
         const opener = await client.users.fetch(savedInfo.openerId);
         const dmFile = new AttachmentBuilder(savedInfo.htmlBuf, { name: savedInfo.fileName });
         const dmEmbed = new EmbedBuilder()
-          .setColor(0xe5a00d)
+          .setColor(0xeb5b34)
           .setTitle('📄 Your VeltLauncher Ticket Transcript')
           .setDescription(
             `Your support ticket **#${ch.name}** in **${guild.name}** was closed by **${actorUser.tag}**.\n` +
@@ -733,7 +733,7 @@ client.on('interactionCreate', async (interaction) => {
           if (targetMember) {
             try {
               const buyerEmbed = new EmbedBuilder()
-                .setColor(0xe5a00d)
+                .setColor(0xeb5b34)
                 .setTitle('🔑 Your VeltLauncher Access Key')
                 .setDescription(
                   `Hey ${targetMember.user.username}! Your **VeltLauncher** access key is ready.\n\n` +
@@ -758,7 +758,7 @@ client.on('interactionCreate', async (interaction) => {
         }
 
         const embed = new EmbedBuilder()
-          .setColor(0xe5a00d)
+          .setColor(0xeb5b34)
           .setTitle('🔑 New VeltLauncher Access Key Generated')
           .addFields(
             { name: 'Duration', value: rec.durationLabel, inline: true },
@@ -769,7 +769,7 @@ client.on('interactionCreate', async (interaction) => {
           .setFooter({ text: 'Long-press & Copy Text above to copy ONLY the clean key (no backticks)' })
           .setTimestamp();
         await interaction.editReply({ content: rec.key, embeds: [embed] });
-        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**DM:** ${dmStatus}\n**By:** ${interaction.user}`, 0x3ba55c);
+        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**DM:** ${dmStatus}\n**By:** ${interaction.user}`, 0x73d69a);
         syncActiveUsersChannel().catch(() => {});
         return;
       }
@@ -825,7 +825,7 @@ client.on('interactionCreate', async (interaction) => {
         logAdminAudit(
           '⏱️ Active Plan / Ads Edited',
           `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**Plan:** ${data.key.durationLabel}\n**Ads Mode:** ${adsLabel}\n**By:** ${interaction.user}`,
-          0xe5a00d
+          0xeb5b34
         );
         syncActiveUsersChannel().catch(() => {});
         return;
@@ -844,7 +844,7 @@ client.on('interactionCreate', async (interaction) => {
         logAdminAudit(
           revoked ? '🚫 Key Revoked' : '✅ Key Restored',
           `**Key:** \`${data.key.key}\`\n**User / Note:** ${data.key.note || '—'}\n**By:** ${interaction.user}`,
-          revoked ? 0xed4245 : 0x3ba55c
+          revoked ? 0xed4245 : 0x73d69a
         );
         syncActiveUsersChannel().catch(() => {});
         return;
@@ -923,7 +923,7 @@ client.on('interactionCreate', async (interaction) => {
         logAdminAudit(
           nextRevoked ? '🚫 Key Revoked' : '✅ Key Restored',
           `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`,
-          nextRevoked ? 0xed4245 : 0x3ba55c
+          nextRevoked ? 0xed4245 : 0x73d69a
         );
         syncActiveUsersChannel().catch(() => {});
         return;
@@ -975,7 +975,7 @@ client.on('interactionCreate', async (interaction) => {
             return `${icon} \`${k.key}\` · **${k.durationLabel}** · ${who}`;
           });
           const embed = new EmbedBuilder()
-            .setColor(0xe5a00d)
+            .setColor(0xeb5b34)
             .setTitle('📊 VeltLauncher Live Users & Keys')
             .setDescription(rows.length ? rows.join('\n') : 'No active or unused keys right now. Click **Generate Key** to create one.')
             .addFields(
@@ -1145,7 +1145,7 @@ client.on('interactionCreate', async (interaction) => {
         });
 
         const embed = new EmbedBuilder()
-          .setColor(0xe5a00d)
+          .setColor(0xeb5b34)
           .setTitle(`${info.title} #${ticketNum}`)
           .setDescription(`Hi ${user}, thanks for reaching out to **VeltLauncher Support**.\n\n${info.prompt}`)
           .setFooter({ text: `VeltLauncher Support · Ticket #${ticketNum}` })
@@ -1175,7 +1175,7 @@ client.on('interactionCreate', async (interaction) => {
         const logsCh = channels.find((c) => c && c.type === ChannelType.GuildText && /ticket-logs/i.test(c.name));
         if (logsCh) {
           const openEmbed = new EmbedBuilder()
-            .setColor(0xe5a00d)
+            .setColor(0xeb5b34)
             .setTitle(`Ticket Opened · ${info.title} #${ticketNum}`)
             .addFields(
               { name: 'Channel', value: `#${chName}`, inline: true },
@@ -1243,7 +1243,7 @@ client.on('interactionCreate', async (interaction) => {
     if (commandName === 'serverinfo') {
       const embed = new EmbedBuilder()
         .setTitle(guild.name)
-        .setColor(0xe5a00d)
+        .setColor(0xeb5b34)
         .addFields(
           { name: 'Members', value: String(guild.memberCount), inline: true },
           { name: 'Channels', value: String(guild.channels.cache.size), inline: true },
@@ -1323,7 +1323,7 @@ client.on('interactionCreate', async (interaction) => {
       const title = interaction.options.getString('title', true);
       const message = interaction.options.getString('message', true);
       const target = interaction.options.getChannel('channel') || interaction.channel;
-      const embed = new EmbedBuilder().setTitle(title).setDescription(message).setColor(0x10b981).setTimestamp();
+      const embed = new EmbedBuilder().setTitle(title).setDescription(message).setColor(0x73d69a).setTimestamp();
       await target.send({ embeds: [embed] });
       await interaction.reply({ content: `Announcement posted in ${target}.`, ephemeral: true });
     } else if (commandName === 'create-channel') {
@@ -1397,7 +1397,7 @@ client.on('interactionCreate', async (interaction) => {
       });
       const rec = data.key;
       const embed = new EmbedBuilder()
-        .setColor(0xe5a00d)
+        .setColor(0xeb5b34)
         .setTitle('🔑 New VeltLauncher Access Key Generated')
         .setDescription(`\`\`\`\n${rec.key}\n\`\`\``)
         .addFields(
@@ -1417,7 +1417,7 @@ client.on('interactionCreate', async (interaction) => {
         return `${icon} \`${k.key}\` · **${k.durationLabel}** · ${who}`;
       });
       const embed = new EmbedBuilder()
-        .setColor(0xe5a00d)
+        .setColor(0xeb5b34)
         .setTitle('📊 VeltLauncher Live Users & Keys')
         .setDescription(rows.length ? rows.join('\n') : 'No keys created yet. Run `/key-create` to generate one.')
         .addFields(
@@ -1476,7 +1476,7 @@ client.on('guildMemberAdd', async (member) => {
     const dlCh = channels.find((c) => c && c.type === ChannelType.GuildText && /downloads/i.test(c.name));
 
     const embed = new EmbedBuilder()
-      .setColor(0xe5a00d)
+      .setColor(0xeb5b34)
       .setTitle(`Welcome to ${member.guild.name}`)
       .setDescription(
         `Hey ${member}, welcome to **VeltLauncher**!\n\n` +
@@ -1499,14 +1499,16 @@ Answer accurately, concisely, and naturally ONLY for questions about VeltLaunche
 Knowledge Base:
 - Product: VeltLauncher — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows/macOS/Linux).
 - Pricing (USD) & Discounts (longer plans are cheaper per day):
-  • Weekly (7 Days): $1.49 (~$0.21/day)
-  • Monthly (30 Days): $3.99 (~$0.13/day — Save 37%)
-  • 3-Month Pass (90 Days): $9.99 (~$0.11/day — Save 48%)
-  • Yearly Pass (365 Days): $29.99 (~$0.08/day — Save 61%)
-  • Lifetime Access: $49.99 (one-time payment, all future updates)
+  • Weekly (7 Days): $2.99 (~$0.43/day)
+  • 2-Week Pass (14 Days): $4.99 (~$0.36/day — Save 17%)
+  • Monthly (30 Days): $7.99 (~$0.27/day — Save 38%)
+  • 3-Month Pass (90 Days): $19.99 (~$0.22/day — Save 48%)
+  • 6-Month Pass (180 Days): $34.99 (~$0.19/day — Save 54%)
+  • Yearly Pass (365 Days): $59.99 (~$0.16/day — Save 62%)
+  • Lifetime Access: $79.99 (one-time payment, all future updates)
 - How to buy: Check #pricing, open a General / Billing ticket in #tickets, pay, and receive your VELT-XXXX-XXXX-XXXX access key.
-- Keys & Device Lock: Each key locks to 1 device on first activation and verifies live. Open a ticket in #tickets for device resets or renewals.
-- Android Setup: Download VeltLauncher APK from #downloads, set Battery Usage to Unrestricted for 24/7 background AFK, enter your access key, tap Sign In on the Microsoft Account card, approve in Chrome, then add your Java server (port is optional for Java; SRV records resolve automatically).
+- Keys & Device Limit: Keys work across updates and unlimited devices, with up to 2 simultaneous active devices (e.g., 1 PC + 1 phone). Open a ticket in #tickets for session kicks or renewals.
+- Android Setup: Download VeltLauncher APK from #downloads, set Battery Usage to Unrestricted for 24/7 background AFK, enter your access key, tap Sign In on the Microsoft Account card, approve in Chrome, then add your Java or Bedrock server (port is optional for Java; SRV records resolve automatically; Bedrock defaults to 19132).
 - PC Setup: Extract VeltLauncher-PC.zip, install Node.js LTS, run Start-VeltLauncher.bat (Windows) or ./start-veltafk.sh (macOS/Linux). Both Java and Bedrock work live on PC.
 - Accounts & Safety: Official Microsoft accounts ONLY (no cracked/offline). Tokens stay on the user's own device.
 - Tickets: Open a ticket in #tickets (Setup & Connection, Bug Report, or General / Billing).
@@ -1523,7 +1525,7 @@ Identity & Style Rules:
 VeltLauncher Knowledge Base (use when asked about VeltLauncher):
 - Product: VeltLauncher — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows standalone .exe / macOS / Linux).
 - Features: Java 1.21.11 + Bedrock support, Live Player List, Full-Color Block Minimap, Named Inventory, Chat, and Simultaneous Multi-Account runner on PC. Official Microsoft accounts only (no cracked/offline mode).
-- Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers. Weekly $1.49, Monthly $3.99 (Save 37%), 3-Month $9.99 (Save 48%), Yearly $29.99 (Save 61%), Lifetime $49.99.
+- Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers (up to 2 simultaneous devices, e.g., 1 PC + 1 phone). Weekly $2.99, 2-Week $4.99, Monthly $7.99, 3-Month $19.99, 6-Month $34.99, Yearly $59.99, Lifetime $79.99.
 - Server Channels: Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules.`;
 
 const qaHistory = new Map();
@@ -1607,11 +1609,14 @@ async function answerSupportQuestion(question, _isOwner = false, historyKey = nu
   if (/price|cost|plan|how much|subscription|buy|purchase|pay/.test(q)) {
     return (
       '**VeltLauncher Plans (USD):**\n' +
-      '• **Weekly (7 Days):** $1.49\n' +
-      '• **Monthly (30 Days):** $3.99 *(Save 37%)*\n' +
-      '• **3-Month (90 Days):** $9.99 *(Save 48%)*\n' +
-      '• **Yearly (365 Days):** $29.99 *(Save 61%)*\n' +
-      '• **Lifetime:** $49.99 *(One-time payment)*\n\n' +
+      '• **Weekly (7 Days):** $2.99 *(~$0.43/day)*\n' +
+      '• **2-Week Pass (14 Days):** $4.99 *(~$0.36/day — Save 17%)*\n' +
+      '• **Monthly (30 Days):** $7.99 *(~$0.27/day — Save 38%)*\n' +
+      '• **3-Month Pass (90 Days):** $19.99 *(~$0.22/day — Save 48%)*\n' +
+      '• **6-Month Pass (180 Days):** $34.99 *(~$0.19/day — Save 54%)*\n' +
+      '• **Yearly Pass (365 Days):** $59.99 *(~$0.16/day — Save 62%)*\n' +
+      '• **Lifetime Access:** $79.99 *(One-time payment, all future updates)*\n\n' +
+      'Each key supports up to **2 simultaneous devices** (e.g., 1 PC + 1 phone).\n' +
       'To purchase and get your `VELT-XXXX-XXXX-XXXX` key, open a **General / Billing** ticket in **#tickets**!'
     );
   }
@@ -1619,7 +1624,7 @@ async function answerSupportQuestion(question, _isOwner = false, historyKey = nu
     return (
       '**Access Keys & Device Lock:**\n' +
       '• Enter your `VELT-XXXX-XXXX-XXXX` key on the VeltLauncher launch screen to unlock the app.\n' +
-      '• Each key locks to **1 device** on first activation and checks status automatically.\n' +
+      '• Keys work across updates and unlimited devices, with up to **2 simultaneous active devices** (e.g., 1 PC + 1 phone).\n' +
       '• Switched phones or need a duration upgrade/renewal? Open a **General / Billing** ticket in **#tickets** and Staff will reset your device lock or update your key.'
     );
   }
@@ -1635,7 +1640,7 @@ async function answerSupportQuestion(question, _isOwner = false, historyKey = nu
     return (
       '**PC Client & Bedrock Support:**\n' +
       '• **PC Client:** Extract `VeltLauncher-PC.zip`, install Node.js LTS, and run `Start-VeltLauncher.bat` (Windows) or `./start-veltafk.sh` (macOS/Linux). Opens at `http://localhost:3000` with **both Java and Bedrock** live!\n' +
-      '• **Android APK:** Native **Java Edition** connects live today (with automatic DNS SRV resolution); native Android Bedrock RakNet support is planned for a future update.'
+      '• **Android APK:** Native Android **Java 1.21.11 + Bedrock / Pocket Edition** both connect live in v2.0.0!'
     );
   }
   if (/microsoft|login|sign in|code|safe|cracked|offline|ban/.test(q)) {
@@ -1694,7 +1699,7 @@ client.on('messageCreate', async (message) => {
         const warn = await message.reply({
           embeds: [
             new EmbedBuilder()
-              .setColor(0xe5a00d)
+              .setColor(0xeb5b34)
               .setTitle('⭐ Please Follow the Vouch Format')
               .setDescription(
                 'Kindly post your vouch using the suggested format:\n' +
@@ -1726,7 +1731,7 @@ client.on('messageCreate', async (message) => {
     const chunks = splitDiscordText(reply, 3900);
     for (let i = 0; i < chunks.length; i++) {
       const embed = new EmbedBuilder()
-        .setColor(0xe5a00d)
+        .setColor(0xeb5b34)
         .setDescription(chunks[i])
         .setFooter({
           text: chunks.length > 1

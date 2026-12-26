@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
+}
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+  if (keystorePropsFile.exists()) {
+    keystorePropsFile.inputStream().use { load(it) }
+  }
 }
 
 android {
@@ -12,8 +21,20 @@ android {
     applicationId = "com.pratwhou.veltlauncher"
     minSdk = 26
     targetSdk = 36
-    versionCode = 27
-    versionName = "1.6.0"
+    versionCode = 32
+    versionName = "2.0.0"
+  }
+
+  signingConfigs {
+    val storePath = keystoreProps.getProperty("storeFile")
+    if (!storePath.isNullOrBlank()) {
+      create("playRelease") {
+        storeFile = rootProject.file(storePath)
+        storePassword = keystoreProps.getProperty("storePassword")
+        keyAlias = keystoreProps.getProperty("keyAlias")
+        keyPassword = keystoreProps.getProperty("keyPassword")
+      }
+    }
   }
 
   flavorDimensions += "edition"
@@ -34,7 +55,7 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = signingConfigs.findByName("playRelease") ?: signingConfigs.getByName("debug")
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
@@ -43,6 +64,12 @@ android {
     debug {
       isMinifyEnabled = false
     }
+  }
+
+  bundle {
+    abi { enableSplit = true }
+    density { enableSplit = true }
+    language { enableSplit = true }
   }
 
   compileOptions {

@@ -1,5 +1,6 @@
 # Gradle & Android build outputs
 .gradle/
+.kotlin/
 build/
 app/build/
 captures/
@@ -20,6 +21,7 @@ Thumbs.db
 *.keystore
 *.jks
 key.properties
+keystore.properties
 
 # PC Client & License Server runtime / auth cache
 pc/node_modules/
