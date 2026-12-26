@@ -14,13 +14,17 @@ import {
   TextInputStyle
 } from 'discord.js';
 import {
+  BUILTIN_PORTFOLIO_IDS,
   CHANNEL_PATTERN,
   DANGEROUS_TOOLS,
+  EXCLUDED_PORTFOLIO_REPOS,
+  buildPortfolioProjectEntry,
   isOwnerGithubChannel,
   isStrictOwner,
   parseGhCustomId,
   parseSidekickStep,
   runPrHeuristics,
+  slugifyProjectId,
   splitDiscordChunks,
   stripThinkingTags
 } from './githubOwnerCore.js';
@@ -49,6 +53,7 @@ function getEnvConfig() {
     guildId: process.env.GUILD_ID?.trim() || '',
     githubOwner: (process.env.GITHUB_OWNER || 'Pratwhou').trim(),
     githubToken: (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim(),
+    portfolioRepo: (process.env.PORTFOLIO_REPO || 'portfolio').trim(),
     licenseUrl: (process.env.LICENSE_SERVER_URL || 'http://localhost:4000').trim().replace(/\/$/, ''),
     licenseAdminSecret: (process.env.LICENSE_ADMIN_SECRET || 'veltafk-admin-2026').trim()
   };
@@ -432,11 +437,59 @@ async function resolveGuildRole(guild, query) {
   );
 }
 
+async function readPortfolioJson(filePath, fallback) {
+  const { githubOwner, portfolioRepo } = getEnvConfig();
+  try {
+    const file = await readRepoFile(githubOwner, portfolioRepo, filePath, 'main');
+    const parsed = JSON.parse(file.content);
+    return parsed ?? fallback;
+  } catch (err) {
+    if (String(err.message).includes('404') || String(err.message).toLowerCase().includes('not found')) {
+      return fallback;
+    }
+    throw err;
+  }
+}
+
+async function listPortfolioState() {
+  const [siteConfig, extraProjects] = await Promise.all([
+    readPortfolioJson('public/site-config.json', { heroEyebrow: '', heroCopy: '', hiddenProjects: [] }),
+    readPortfolioJson('public/extra-projects.json', [])
+  ]);
+  return {
+    siteConfig: siteConfig && typeof siteConfig === 'object' ? siteConfig : { hiddenProjects: [] },
+    extraProjects: Array.isArray(extraProjects) ? extraProjects : []
+  };
+}
+
+async function saveExtraProjects(list, message) {
+  const { githubOwner, portfolioRepo } = getEnvConfig();
+  const payload = JSON.stringify(list, null, 2) + '\n';
+  return upsertRepoFile(githubOwner, portfolioRepo, 'public/extra-projects.json', payload, message, 'main');
+}
+
+async function saveSiteConfig(cfg, message) {
+  const { githubOwner, portfolioRepo } = getEnvConfig();
+  const payload = JSON.stringify(cfg, null, 2) + '\n';
+  return upsertRepoFile(githubOwner, portfolioRepo, 'public/site-config.json', payload, message, 'main');
+}
+
+function shouldSkipPortfolioRepo(repo, ownerLower) {
+  const nameLower = String(repo?.name || '').toLowerCase();
+  const id = slugifyProjectId(repo?.name || '');
+  if (!nameLower || repo.fork || repo.archived || repo.private) return true;
+  if (nameLower === ownerLower) return true;
+  if (EXCLUDED_PORTFOLIO_REPOS.has(nameLower)) return true;
+  if (BUILTIN_PORTFOLIO_IDS.has(id)) return true;
+  return false;
+}
+
 // ---------------------------------------------------------------------------
-// 29 All-Access Sidekick Tools (compact guide to minimize prompt token burn)
+// 34 All-Access Sidekick Tools (compact guide to minimize prompt token burn)
 // ---------------------------------------------------------------------------
 const SIDEKICK_TOOL_GUIDE = `Tools (owner={OWNER}):
 GH: github_list_repos{} | github_scan_prs{} | github_list_prs{repo?} | github_list_issues{repo} | github_read_file{repo,path,branch?} | github_write_file{repo,path,content,message,branch?} | github_create_issue{repo,title,body,labels?} | github_comment{repo,number,body} | github_review_pr{repo,number,event:APPROVE|REQUEST_CHANGES|COMMENT,body} | github_merge_pr{repo,number,method?} | github_close{repo,number,comment?} | github_update_repo{repo,description?,homepage?,topics?} | github_create_repo{name,description?,private?} | github_list_ci_runs{repo}
+WEB: portfolio_list{} | portfolio_sync{dryRun?,include?} | portfolio_add_project{repo,title?,summary?,cat?:web|systems,kind?,liveUrl?,stack?,command?,highlights?} | portfolio_remove_project{id,restore?} | portfolio_update_site{heroEyebrow?,heroCopy?}
 DC: discord_server_info{} | discord_send_message{channel,content,title?} | discord_read_messages{channel,limit?} | discord_create_channel{name,type?,topic?,privateOwnerOnly?} | discord_dm_user{user,content} | discord_manage_role{user,role,action:add|remove} | discord_timeout_member{user,minutes,reason?} | discord_find_member{query} | discord_delete_channel{channel}*(confirm)* | discord_kick_or_ban{user,action:kick|ban,reason?}*(confirm)*
 LIC: license_stats{} | license_list_keys{filter?:online|active|unused|all} | license_create_key{note,amount?,unit?,adFree?} | license_revoke_key{key,revoked?} | license_reset_device{key}`;
 
@@ -714,6 +767,110 @@ async function executeSidekickTool(tool, args, { client, guild }) {
       return { ok: true, key: data.key };
     }
 
+    // --- Portfolio Website Sync ---
+    case 'portfolio_list': {
+      const { siteConfig, extraProjects } = await listPortfolioState();
+      return {
+        builtinProjects: [...BUILTIN_PORTFOLIO_IDS],
+        hiddenProjects: Array.isArray(siteConfig.hiddenProjects) ? siteConfig.hiddenProjects : [],
+        extraProjects: extraProjects.map((p) => ({ id: p.id, title: p.title, cat: p.cat, liveUrl: p.liveUrl, repoUrl: p.repoUrl })),
+        heroEyebrow: siteConfig.heroEyebrow || null
+      };
+    }
+    case 'portfolio_sync': {
+      const ownerLower = githubOwner.toLowerCase();
+      const includeSet = Array.isArray(args.include)
+        ? new Set(args.include.map((n) => String(n).trim().toLowerCase()).filter(Boolean))
+        : null;
+      const [{ extraProjects }, repos] = await Promise.all([
+        listPortfolioState(),
+        listPublicOwnedRepos(githubOwner)
+      ]);
+      const existingIds = new Set(extraProjects.map((p) => slugifyProjectId(p.id)));
+      const candidates = repos.filter((r) => {
+        if (shouldSkipPortfolioRepo(r, ownerLower)) return false;
+        const id = slugifyProjectId(r.name);
+        if (existingIds.has(id)) return false;
+        if (includeSet && !includeSet.has(r.name.toLowerCase()) && !includeSet.has(id)) return false;
+        return true;
+      });
+      const added = candidates.map((r) => buildPortfolioProjectEntry(r));
+      if (args.dryRun || added.length === 0) {
+        return {
+          ok: true,
+          dryRun: Boolean(args.dryRun),
+          foundCount: added.length,
+          candidates: added.map((p) => ({ id: p.id, title: p.title, cat: p.cat, stack: p.stack, liveUrl: p.liveUrl }))
+        };
+      }
+      const nextList = [...extraProjects, ...added];
+      const commitRes = await saveExtraProjects(
+        nextList,
+        `Sync ${added.length} GitHub project(s) via Owner Sidekick: ${added.map((a) => a.id).join(', ')}`
+      );
+      return {
+        ok: true,
+        addedCount: added.length,
+        added: added.map((p) => ({ id: p.id, title: p.title, cat: p.cat })),
+        commitUrl: commitRes.commit?.html_url || null,
+        note: 'Committed to portfolio repo; GitHub Actions deploys live updates to Firebase Hosting automatically.'
+      };
+    }
+    case 'portfolio_add_project': {
+      const repoName = String(args.repo || '').trim();
+      if (!repoName) throw new Error('repo name is required.');
+      const repoData = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repoName)}`);
+      if (repoData.private && !args.liveUrl) {
+        throw new Error(`Repo "${repoName}" is private. Refuse to expose private source links automatically.`);
+      }
+      const entry = buildPortfolioProjectEntry(repoData, {
+        title: args.title,
+        summary: args.summary,
+        cat: args.cat,
+        kind: args.kind,
+        liveUrl: args.liveUrl,
+        stack: args.stack,
+        command: args.command,
+        highlights: args.highlights
+      });
+      const { extraProjects } = await listPortfolioState();
+      const filtered = extraProjects.filter((p) => slugifyProjectId(p.id) !== entry.id);
+      const nextList = [...filtered, entry];
+      const commitRes = await saveExtraProjects(nextList, `Add/update portfolio project: ${entry.id}`);
+      return {
+        ok: true,
+        project: { id: entry.id, title: entry.title, cat: entry.cat, liveUrl: entry.liveUrl, repoUrl: entry.repoUrl },
+        commitUrl: commitRes.commit?.html_url || null
+      };
+    }
+    case 'portfolio_remove_project': {
+      const id = slugifyProjectId(args.id || args.repo || '');
+      if (!id) throw new Error('Project id is required.');
+      const { siteConfig, extraProjects } = await listPortfolioState();
+      if (BUILTIN_PORTFOLIO_IDS.has(id)) {
+        const currentHidden = new Set(Array.isArray(siteConfig.hiddenProjects) ? siteConfig.hiddenProjects.map(String) : []);
+        if (args.restore) currentHidden.delete(id);
+        else currentHidden.add(id);
+        const nextCfg = { ...siteConfig, hiddenProjects: [...currentHidden] };
+        const commitRes = await saveSiteConfig(nextCfg, `${args.restore ? 'Restore' : 'Hide'} built-in project: ${id}`);
+        return { ok: true, id, hidden: !args.restore, commitUrl: commitRes.commit?.html_url || null };
+      }
+      const nextList = extraProjects.filter((p) => slugifyProjectId(p.id) !== id);
+      if (nextList.length === extraProjects.length) {
+        return { ok: false, error: `Project "${id}" was not found in extra-projects.json.` };
+      }
+      const commitRes = await saveExtraProjects(nextList, `Remove portfolio project: ${id}`);
+      return { ok: true, removed: id, commitUrl: commitRes.commit?.html_url || null };
+    }
+    case 'portfolio_update_site': {
+      const { siteConfig } = await listPortfolioState();
+      const nextCfg = { ...siteConfig };
+      if (args.heroEyebrow !== undefined) nextCfg.heroEyebrow = String(args.heroEyebrow).trim().slice(0, 80);
+      if (args.heroCopy !== undefined) nextCfg.heroCopy = String(args.heroCopy).trim().slice(0, 420);
+      const commitRes = await saveSiteConfig(nextCfg, 'Update portfolio site copy via Owner Sidekick');
+      return { ok: true, siteConfig: nextCfg, commitUrl: commitRes.commit?.html_url || null };
+    }
+
     default:
       throw new Error(`Unknown tool: ${tool}`);
   }
@@ -932,6 +1089,35 @@ export const githubOwnerCommands = [
         .addIntegerOption((o) => o.setName('number').setDescription('Issue/PR number').setRequired(true))
         .addStringOption((o) => o.setName('comment').setDescription('Optional closing comment'))
     )
+    .addSubcommand((s) => s.setName('portfolio-list').setDescription('List projects currently shown on your live portfolio'))
+    .addSubcommand((s) =>
+      s
+        .setName('portfolio-sync')
+        .setDescription('Scan GitHub for new public repos and add them to your portfolio')
+        .addBooleanOption((o) => o.setName('dry_run').setDescription('Preview candidates without committing'))
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('portfolio-add')
+        .setDescription('Add or update a GitHub repo on your portfolio website')
+        .addStringOption((o) => o.setName('repo').setDescription('Repository name').setRequired(true))
+        .addStringOption((o) => o.setName('title').setDescription('Display title override'))
+        .addStringOption((o) => o.setName('summary').setDescription('Short description override'))
+        .addStringOption((o) =>
+          o
+            .setName('category')
+            .setDescription('Portfolio category')
+            .addChoices({ name: 'Web App', value: 'web' }, { name: 'Desktop & CLI', value: 'systems' })
+        )
+        .addStringOption((o) => o.setName('live_url').setDescription('Optional live URL override'))
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('portfolio-remove')
+        .setDescription('Remove an added project or hide/restore a built-in project')
+        .addStringOption((o) => o.setName('id').setDescription('Project id or repo name').setRequired(true))
+        .addBooleanOption((o) => o.setName('restore').setDescription('Restore a hidden built-in project'))
+    )
 ].map((c) => c.toJSON());
 
 // ---------------------------------------------------------------------------
@@ -1137,6 +1323,58 @@ export async function handleGithubCommand(interaction) {
       await interaction.editReply(`Closed **${repo}#${number}**.`);
       return true;
     }
+    if (sub === 'portfolio-list') {
+      const res = await executeSidekickTool('portfolio_list', {}, { client: interaction.client, guild: interaction.guild });
+      const lines = [
+        `**Built-in (${res.builtinProjects.length}):** ${res.builtinProjects.join(', ')}`,
+        res.hiddenProjects.length ? `**Hidden:** ${res.hiddenProjects.join(', ')}` : null,
+        res.extraProjects.length
+          ? `**Added from GitHub (${res.extraProjects.length}):**\n` + res.extraProjects.map((p) => `• **${p.title}** (\`${p.id}\`, ${p.cat})`).join('\n')
+          : '**Added from GitHub:** none yet'
+      ].filter(Boolean);
+      await interaction.editReply(lines.join('\n').slice(0, 1900));
+      return true;
+    }
+    if (sub === 'portfolio-sync') {
+      const dryRun = interaction.options.getBoolean('dry_run') ?? false;
+      const res = await executeSidekickTool('portfolio_sync', { dryRun }, { client: interaction.client, guild: interaction.guild });
+      if (dryRun) {
+        const lines = res.candidates.map((c) => `• **${c.title}** (\`${c.id}\`, ${c.cat}, ${c.stack})`);
+        await interaction.editReply(lines.length ? `**Candidates (${lines.length}):**\n${lines.join('\n')}` : 'No new public GitHub repos to add.');
+      } else if (res.addedCount) {
+        await interaction.editReply(`Added **${res.addedCount}** project(s): ${res.added.map((a) => `\`${a.id}\``).join(', ')}.\n${res.commitUrl || ''}`);
+      } else {
+        await interaction.editReply('Portfolio is already synced — no new public GitHub repos found.');
+      }
+      return true;
+    }
+    if (sub === 'portfolio-add') {
+      const res = await executeSidekickTool(
+        'portfolio_add_project',
+        {
+          repo: interaction.options.getString('repo', true).trim(),
+          title: interaction.options.getString('title')?.trim() || undefined,
+          summary: interaction.options.getString('summary')?.trim() || undefined,
+          cat: interaction.options.getString('category') || undefined,
+          liveUrl: interaction.options.getString('live_url')?.trim() || undefined
+        },
+        { client: interaction.client, guild: interaction.guild }
+      );
+      await interaction.editReply(`Published **${res.project.title}** (\`${res.project.id}\`) to portfolio.\n${res.commitUrl || ''}`);
+      return true;
+    }
+    if (sub === 'portfolio-remove') {
+      const res = await executeSidekickTool(
+        'portfolio_remove_project',
+        {
+          id: interaction.options.getString('id', true).trim(),
+          restore: interaction.options.getBoolean('restore') ?? false
+        },
+        { client: interaction.client, guild: interaction.guild }
+      );
+      await interaction.editReply(res.ok ? `Updated portfolio for \`${res.id || res.removed}\`.\n${res.commitUrl || ''}` : res.error);
+      return true;
+    }
   } catch (err) {
     await interaction.editReply(`Error: ${err.message}`);
   }
@@ -1158,8 +1396,9 @@ async function tryLocalSidekickFallback(content, { client, guild }) {
       '• `ci <repo>` — list recent GitHub Actions runs\n' +
       '• `stats` / `online` / `keys` — show VeltLauncher license stats & online keys\n' +
       '• `server` / `server info` — show Discord server summary\n' +
+      '• `portfolio` / `portfolio sync` / `portfolio add <repo>` / `portfolio remove <id>` — manage your live portfolio website\n' +
       '• `clear` — reset chat memory\n\n' +
-      'Slash commands: `/gh status`, `/gh scan`, `/gh prs`, `/gh issues`, `/gh create-issue`, `/gh comment`, `/gh edit-file`, `/gh repo-update`, `/gh merge`, `/gh close`.'
+      'Slash commands: `/gh status`, `/gh scan`, `/gh prs`, `/gh issues`, `/gh create-issue`, `/gh comment`, `/gh edit-file`, `/gh repo-update`, `/gh merge`, `/gh close`, `/gh portfolio-list`, `/gh portfolio-sync`, `/gh portfolio-add`, `/gh portfolio-remove`.'
     );
   }
 
@@ -1213,6 +1452,37 @@ async function tryLocalSidekickFallback(content, { client, guild }) {
   if (/^(?:server|server info)$/.test(lower)) {
     const info = await executeSidekickTool('discord_server_info', {}, { client, guild });
     return `**${info.name}** — **${info.memberCount}** members · **${info.channels.length}** channels listed · **${info.roles.length}** roles listed.`;
+  }
+
+  if (/^(?:portfolio|portfolio list)$/.test(lower)) {
+    const res = await executeSidekickTool('portfolio_list', {}, { client, guild });
+    return `**Portfolio Projects:**\n• Built-in (${res.builtinProjects.length}): ${res.builtinProjects.join(', ')}\n• Added from GitHub (${res.extraProjects.length}): ${res.extraProjects.map((p) => p.id).join(', ') || 'none'}`;
+  }
+
+  const portSyncMatch = lower.match(/^portfolio\s+sync(?:\s+(preview|dry))?$/);
+  if (portSyncMatch) {
+    const dryRun = Boolean(portSyncMatch[1]);
+    const res = await executeSidekickTool('portfolio_sync', { dryRun }, { client, guild });
+    if (dryRun) {
+      return res.candidates.length
+        ? `**New GitHub repos ready to add (${res.candidates.length}):**\n` + res.candidates.map((c) => `• **${c.title}** (\`${c.id}\`, ${c.cat})`).join('\n')
+        : 'No new public GitHub repos to add.';
+    }
+    return res.addedCount
+      ? `Synced **${res.addedCount}** new project(s) to portfolio: ${res.added.map((a) => `\`${a.id}\``).join(', ')}. Firebase Hosting updates automatically.`
+      : 'Portfolio is already up to date with GitHub.';
+  }
+
+  const portAddMatch = text.match(/^portfolio\s+add\s+([A-Za-z0-9._-]+)$/i);
+  if (portAddMatch) {
+    const res = await executeSidekickTool('portfolio_add_project', { repo: portAddMatch[1] }, { client, guild });
+    return `Published **${res.project.title}** (\`${res.project.id}\`) to portfolio.`;
+  }
+
+  const portRemMatch = text.match(/^portfolio\s+remove\s+([A-Za-z0-9._-]+)$/i);
+  if (portRemMatch) {
+    const res = await executeSidekickTool('portfolio_remove_project', { id: portRemMatch[1] }, { client, guild });
+    return res.ok ? `Removed/hid \`${res.id || res.removed}\` on portfolio.` : res.error;
   }
 
   return null;

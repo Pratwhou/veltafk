@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  BUILTIN_PORTFOLIO_IDS,
   DANGEROUS_TOOLS,
   SIDEKICK_TOOL_NAMES,
+  buildPortfolioProjectEntry,
   isStrictOwner,
   parseGhCustomId,
   parseSidekickStep,
   runPrHeuristics,
+  slugifyProjectId,
   splitDiscordChunks,
   stripThinkingTags
 } from '../src/githubOwnerCore.js';
@@ -64,11 +67,34 @@ describe('parseGhCustomId', () => {
 });
 
 describe('stripThinkingTags & parseSidekickStep', () => {
-  it('defines 29 sidekick tools and marks destructive ones dangerous', () => {
-    assert.equal(SIDEKICK_TOOL_NAMES.size, 29);
+  it('defines 34 sidekick tools and marks destructive ones dangerous', () => {
+    assert.equal(SIDEKICK_TOOL_NAMES.size, 34);
     assert.equal(DANGEROUS_TOOLS.has('discord_delete_channel'), true);
     assert.equal(DANGEROUS_TOOLS.has('discord_kick_or_ban'), true);
     assert.equal(DANGEROUS_TOOLS.has('github_list_repos'), false);
+    assert.equal(SIDEKICK_TOOL_NAMES.has('portfolio_sync'), true);
+  });
+
+  it('builds safe portfolio entries and slugifies ids cleanly', () => {
+    assert.equal(slugifyProjectId('My_Cool Tool!'), 'my-cool-tool');
+    assert.equal(BUILTIN_PORTFOLIO_IDS.has('clauseradar'), true);
+    const entry = buildPortfolioProjectEntry({
+      name: 'SnapDiff',
+      description: 'Fast visual diff tool. Made with AI.',
+      language: 'TypeScript',
+      homepage: 'https://pratwhou.github.io/snapdiff/',
+      html_url: 'https://github.com/Pratwhou/snapdiff',
+      license: { spdx_id: 'AGPL-3.0' },
+      topics: ['web', 'diff'],
+      stargazers_count: 12,
+      pushed_at: '2026-12-20T00:00:00Z'
+    });
+    assert.equal(entry.id, 'snapdiff');
+    assert.equal(entry.cat, 'web');
+    assert.equal(entry.license, 'AGPL-3.0');
+    assert.equal(entry.stars, 12);
+    assert.equal(/made with ai/i.test(entry.summary), false);
+    assert.equal(entry.liveUrl, 'https://pratwhou.github.io/snapdiff/');
   });
 
   it('strips <think> reasoning tags cleanly', () => {

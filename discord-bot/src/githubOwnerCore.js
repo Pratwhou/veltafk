@@ -34,8 +34,102 @@ export const SIDEKICK_TOOL_NAMES = new Set([
   'license_list_keys',
   'license_create_key',
   'license_revoke_key',
-  'license_reset_device'
+  'license_reset_device',
+  // Portfolio Website Sync (5)
+  'portfolio_list',
+  'portfolio_sync',
+  'portfolio_add_project',
+  'portfolio_remove_project',
+  'portfolio_update_site'
 ]);
+
+export const BUILTIN_PORTFOLIO_IDS = new Set([
+  'veltlauncher',
+  'clauseradar',
+  'envguard',
+  'cleanpic',
+  'fairshare',
+  'portwatch',
+  'loglens'
+]);
+
+export const EXCLUDED_PORTFOLIO_REPOS = new Set([
+  'portfolio',
+  '.github',
+  'veltafk',
+  'pocketcraft-afk'
+]);
+
+export function slugifyProjectId(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
+export function buildPortfolioProjectEntry(repo, overrides = {}) {
+  const rawName = String(repo?.name || '').trim();
+  const id = slugifyProjectId(overrides.id || rawName);
+  if (!id) throw new Error('Repository name cannot produce a valid project id.');
+
+  const lang = String(repo?.language || '').trim();
+  const licenseId = repo?.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION'
+    ? String(repo.license.spdx_id)
+    : 'Open Source';
+  const topics = Array.isArray(repo?.topics) ? repo.topics.map((t) => String(t).trim()).filter(Boolean).slice(0, 4) : [];
+  const homepage = String(overrides.liveUrl ?? repo?.homepage ?? '').trim();
+  const safeLiveUrl = /^https?:\/\//i.test(homepage) ? homepage : '';
+  const isPrivate = Boolean(repo?.private);
+  const safeRepoUrl = !isPrivate && /^https?:\/\//i.test(String(repo?.html_url || ''))
+    ? String(repo.html_url)
+    : '';
+
+  const lowerLang = lang.toLowerCase();
+  const webTopics = topics.some((t) => /^(web|webapp|website|frontend|browser|pwa|html|css|react|vite)$/i.test(t));
+  const defaultCat = (safeLiveUrl && !/cli/i.test(rawName)) || ['html', 'css', 'vue', 'svelte'].includes(lowerLang) || webTopics
+    ? 'web'
+    : 'systems';
+  const cat = overrides.cat === 'web' || overrides.cat === 'systems' ? overrides.cat : defaultCat;
+
+  const defaultKind = cat === 'web'
+    ? 'Web App'
+    : lang
+    ? `${lang} Tool`
+    : 'Open-Source Tool';
+  const pushedYear = String(repo?.pushed_at || repo?.created_at || new Date().toISOString()).slice(0, 4);
+  const cleanSummary = String(overrides.summary || repo?.description || `${rawName} — original project on GitHub.`)
+    .replace(/\bmade with ai\b|\bai[- ]generated\b/gi, '')
+    .trim()
+    .slice(0, 260);
+  const stackParts = [lang, licenseId !== 'Open Source' ? licenseId : ''].filter(Boolean);
+  const stack = String(overrides.stack || (stackParts.length ? stackParts.join(' · ') : 'GitHub Repository')).trim();
+  const highlights = Array.isArray(overrides.highlights) && overrides.highlights.length > 0
+    ? overrides.highlights.map((h) => String(h).trim()).filter(Boolean).slice(0, 5)
+    : [
+        cleanSummary,
+        ...(safeLiveUrl ? [`Live deployment available at ${safeLiveUrl}.`] : []),
+        ...(topics.length ? [`Topics: ${topics.join(', ')}.`] : [])
+      ].slice(0, 4);
+
+  return {
+    id,
+    title: String(overrides.title || rawName).trim().slice(0, 64),
+    cat,
+    kind: String(overrides.kind || defaultKind).trim().slice(0, 32),
+    year: /^\d{4}$/.test(pushedYear) ? pushedYear : '2026',
+    stack: stack.slice(0, 64),
+    license: String(overrides.license || licenseId).trim().slice(0, 32),
+    summary: cleanSummary,
+    highlights,
+    liveUrl: safeLiveUrl,
+    repoUrl: safeRepoUrl,
+    command: String(overrides.command || '').trim().slice(0, 120),
+    stars: Number(repo?.stargazers_count) || 0,
+    topics
+  };
+}
 
 export const DANGEROUS_TOOLS = new Set([
   'discord_delete_channel',
