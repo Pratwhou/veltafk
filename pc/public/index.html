@@ -28,10 +28,7 @@
     <header class="top-header glass-panel" aria-label="Session telemetry">
       <div class="header-row-top">
         <div class="status-cluster">
-          <svg class="eclipse-mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-            <circle class="eclipse-ring" cx="12" cy="12" r="9.5"/>
-            <circle class="eclipse-core" cx="13.5" cy="10.8" r="4.2"/>
-          </svg>
+          <img class="vl-crest-mark" src="/icons/icon-192.svg" width="28" height="28" alt="VeltLauncher logo">
           <span id="status-dot" class="status-dot is-disconnected" aria-hidden="true"></span>
           <div class="status-meta">
             <div class="server-title-row">
@@ -42,9 +39,12 @@
           </div>
         </div>
         <div class="header-actions">
-          <button id="btn-theme-toggle" type="button" class="pill-action theme-toggle pressable" aria-label="Toggle light and dark theme">
-            <span class="theme-label-to-dark">Ink</span>
-            <span class="theme-label-to-light">Paper</span>
+          <button id="btn-license-chip" type="button" class="pill-action pressable hidden" aria-label="License status">
+            <span id="license-chip-label">KEY</span>
+          </button>
+          <button id="btn-theme-toggle" type="button" class="pill-action theme-toggle pressable" aria-label="Toggle Stone or Dark theme">
+            <span class="theme-label-to-dark">Stone</span>
+            <span class="theme-label-to-light">Dark</span>
           </button>
           <button id="btn-open-msa" type="button" class="pill-action pill-msa pressable hidden" aria-label="Show Account Pairing Code">
             <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -456,6 +456,32 @@
       </button>
     </nav>
   </div>
+
+  <!-- Native Modal Dialog: License Key Unlock (Public PC Edition) -->
+  <dialog id="license-modal" class="glass-dialog" aria-labelledby="license-modal-title" closedby="none">
+    <form id="license-modal-form" class="dialog-inner" autocomplete="off">
+      <div class="dialog-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="/icons/icon-192.svg" width="32" height="32" alt="" style="border-radius:6px;border:1px solid var(--glass-border-strong);">
+          <div>
+            <h1 id="license-modal-title" class="dialog-title" style="margin:0;">Unlock VeltLauncher PC</h1>
+            <span class="muted-xs">v2.0.4 · Up to 2 simultaneous devices</span>
+          </div>
+        </div>
+      </div>
+      <p class="dialog-subtitle" style="margin-top:4px;">
+        Enter your <code>VELT-XXXX-XXXX-XXXX</code> license key to connect Java &amp; Bedrock accounts. Need a key? Open a ticket in Discord <strong>#tickets</strong>.
+      </p>
+      <div class="field">
+        <label for="license-key-input">Access Key</label>
+        <input id="license-key-input" type="text" placeholder="VELT-XXXX-XXXX-XXXX" maxlength="32" required style="font-family:var(--font-mono);text-transform:uppercase;">
+      </div>
+      <div id="license-error-msg" class="hp-text" style="font-size:12px;min-height:16px;"></div>
+      <div class="form-actions">
+        <button id="btn-license-activate" type="submit" class="btn btn-primary pressable" style="width:100%;">Verify &amp; Unlock</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Native Modal Dialog: Account Pairing -->
   <dialog id="msa-modal" class="glass-dialog" aria-labelledby="msa-modal-title" closedby="any">

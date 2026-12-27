@@ -8,23 +8,23 @@
     color-scheme: light;
   }
 
-  /* Portfolio theme — Warm Archival Paper / Carbon Obsidian + International Vermilion */
-  --bg-light: #f3efe7;
-  --bg-dark: #0e0e0d;
-  --bg-elev-light: #fbf8f3;
-  --bg-elev-dark: #151513;
-  --bg-hover-light: #e9e2d6;
-  --bg-hover-dark: #1b1a17;
-  --border-light: #cbc3b5;
-  --border-dark: #2b2a25;
-  --border-strong-light: #898174;
-  --border-strong-dark: #525048;
-  --text-light: #161614;
-  --text-dark: #efebe2;
-  --text-muted-light: #4e4c45;
-  --text-muted-dark: #aaa499;
-  --accent-light: #c84320;
-  --accent-dark: #eb5b34;
+  /* VeltLauncher v2.0.4 — Classic Minecraft Deepslate Dark & Stone Light + Emerald Green */
+  --bg-light: #c6c6c6;
+  --bg-dark: #141619;
+  --bg-elev-light: #dcdcd8;
+  --bg-elev-dark: #1e2228;
+  --bg-hover-light: #b4b4b0;
+  --bg-hover-dark: #282d36;
+  --border-light: #8b8b8b;
+  --border-dark: #3a414f;
+  --border-strong-light: #555555;
+  --border-strong-dark: #5a6375;
+  --text-light: #1d1e20;
+  --text-dark: #f3f3ee;
+  --text-muted-light: #42454a;
+  --text-muted-dark: #b0b6c0;
+  --accent-light: #3c8527;
+  --accent-dark: #47b840;
 
   --bg: var(--bg-light);
   --bg-elevated: var(--bg-elev-light);
@@ -60,20 +60,20 @@
     --text: var(--text-dark);
     --text-muted: var(--text-muted-dark);
     --text-dim: #777268;
-    --emerald: #73d69a;
-    --emerald-soft: #16291e;
-    --emerald-border: rgba(115, 214, 154, 0.35);
-    --crimson: #eb5b34;
-    --crimson-soft: #2f1b14;
-    --crimson-border: rgba(235, 91, 52, 0.45);
+    --emerald: #55ff55;
+    --emerald-soft: #162c1a;
+    --emerald-border: rgba(71, 184, 64, 0.45);
+    --crimson: #e53935;
+    --crimson-soft: #311819;
+    --crimson-border: rgba(229, 57, 53, 0.45);
     --amber: var(--accent-dark);
-    --amber-soft: rgb(235 91 52 / 0.16);
-    --java: #7ab8f5;
-    --java-soft: #14202c;
-    --java-border: rgba(122, 184, 245, 0.4);
-    --bedrock: #d4a574;
-    --bedrock-soft: #261e15;
-    --bedrock-border: rgba(212, 165, 116, 0.4);
+    --amber-soft: rgba(71, 184, 64, 0.16);
+    --java: #55aaff;
+    --java-soft: #162536;
+    --java-border: rgba(85, 170, 255, 0.45);
+    --bedrock: #e8b339;
+    --bedrock-soft: #2e2514;
+    --bedrock-border: rgba(232, 179, 57, 0.45);
   }
 
   @supports (color: light-dark(white, black)) {
@@ -1831,5 +1831,162 @@ dialog::backdrop {
   .dpad-grid {
     grid-template-columns: repeat(3, 40px);
     grid-template-rows: repeat(3, 40px);
+  }
+}
+
+.vl-crest-mark {
+  border-radius: 6px;
+  border: 1px solid var(--glass-border-strong);
+  flex-shrink: 0;
+}
+
+.edition-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Native Desktop 3-Column PC Workspace (replaces mobile single-column shell on wide screens!) */
+@media (min-width: 900px) {
+  .app-shell {
+    max-width: none;
+    width: 100vw;
+    height: 100dvh;
+    background: var(--bg);
+  }
+
+  .top-header {
+    margin: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-top: 0;
+    padding: 8px 16px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .header-row-top {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .vitals-row {
+    width: 250px;
+    flex-shrink: 0;
+    margin: 0;
+  }
+
+  .telemetry-row {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    margin: 0;
+  }
+
+  .bottom-dock {
+    display: none !important;
+  }
+
+  .tab-stage {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 290px minmax(0, 1fr) 360px;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "connect chat control"
+      "connect chat inventory";
+    gap: 10px;
+    padding: 10px;
+    overflow: hidden;
+  }
+
+  .tab-panel {
+    display: flex !important;
+    flex-direction: column;
+    position: static;
+    inset: auto;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    min-height: 0;
+    min-width: 0;
+    border: 1px solid var(--glass-border);
+    border-radius: 8px;
+    background: var(--bg-elevated);
+    overflow: hidden;
+  }
+
+  #tab-connect {
+    grid-area: connect;
+  }
+
+  #tab-chat {
+    grid-area: chat;
+    background: var(--bg);
+    border-color: var(--glass-border-strong);
+  }
+
+  #tab-control {
+    grid-area: control;
+  }
+
+  #tab-inventory {
+    grid-area: inventory;
+  }
+
+  .tab-panel > .panel-scroll {
+    padding: 12px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+  }
+
+  #tab-chat > .chat-log {
+    margin: 10px 10px 0;
+    border-radius: 6px;
+  }
+
+  #tab-chat > .chat-controls-dock {
+    padding: 8px 10px 10px;
+  }
+
+  .control-stack {
+    gap: 8px;
+  }
+
+  .map-frame {
+    min-height: 185px;
+    max-height: 220px;
+  }
+
+  .gamepad-card {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .dpad-grid {
+    grid-template-columns: repeat(3, 34px);
+    grid-template-rows: repeat(3, 34px);
+    gap: 4px;
+  }
+
+  .pad-btn, .mini-pad-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .inv-grid {
+    gap: 3px;
+  }
+
+  /* Authentic recessed Minecraft slots in PC Inventory & Chest menus */
+  .inv-slot {
+    border-radius: 1px !important;
+    border-top: 2px solid rgba(0, 0, 0, 0.55) !important;
+    border-left: 2px solid rgba(0, 0, 0, 0.55) !important;
+    border-right: 2px solid rgba(255, 255, 255, 0.16) !important;
+    border-bottom: 2px solid rgba(255, 255, 255, 0.16) !important;
   }
 }

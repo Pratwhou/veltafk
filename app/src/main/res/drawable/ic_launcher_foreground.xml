@@ -4,16 +4,31 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Unified architectural VL monogram (VeltLauncher) -->
+    <!-- Subtle slate bevel shadow beneath VL monogram -->
     <path
-        android:fillColor="#EFEBE2"
-        android:pathData="M26,32 L37.5,32 L53.5,70 L69.5,32 L81,32 L63.5,73.5 L81,73.5 L77.5,82 L48,82 Z" />
-    <!-- International Vermilion upward launch chevron -->
+        android:fillColor="#0D0F12"
+        android:pathData="M28,35 L39.5,35 L54.5,71 L69.5,35 L81,35 L64.5,75 L82,75 L78.5,83.5 L49,83.5 Z" />
+    <!-- Bold architectural interlocking VL monogram in Quartz White -->
     <path
-        android:fillColor="#EB5B34"
-        android:pathData="M53.5,18.5 L65,33.5 L58.6,33.5 L53.5,26.8 L48.4,33.5 L42,33.5 Z" />
-    <!-- International Vermilion precision core diamond -->
+        android:fillColor="#F3F3EE"
+        android:pathData="M26,33 L37.5,33 L53,69 L68.5,33 L80,33 L62.8,72.5 L80,72.5 L76.5,81 L47.5,81 Z" />
+    <!-- Emerald launch chevron base -->
     <path
-        android:fillColor="#EB5B34"
-        android:pathData="M53.5,37.5 L57.6,43 L53.5,48.5 L49.4,43 Z" />
+        android:fillColor="#47B840"
+        android:pathData="M53,19.5 L65.5,34.5 L58.8,34.5 L53,27.6 L47.2,34.5 L40.5,34.5 Z" />
+    <!-- Mint highlight bevel on upper chevron edge -->
+    <path
+        android:fillColor="#66D45E"
+        android:pathData="M53,19.5 L65.5,34.5 L62.2,34.5 L53,23.5 L43.8,34.5 L40.5,34.5 Z" />
+    <!-- Faceted Emerald core diamond inside the V -->
+    <path
+        android:fillColor="#47B840"
+        android:pathData="M53,38 L58.5,44.5 L53,51 L47.5,44.5 Z" />
+    <path
+        android:fillColor="#66D45E"
+        android:pathData="M53,38 L58.5,44.5 L53,44.5 Z" />
+    <!-- Subtle warm gold glint at crest peak -->
+    <path
+        android:fillColor="#E8B339"
+        android:pathData="M53,16 L55.4,19 L53,22 L50.6,19 Z" />
 </vector>

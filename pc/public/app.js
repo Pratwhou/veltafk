@@ -1432,12 +1432,12 @@ function ensureTabCompleteUI() {
       }
       .chat-tab-suggestions.hidden { display: none; }
       .vl-tab-chip {
-        flex: 0 0 auto; background: #1A1D28; border: 1px solid #31374B;
-        color: #E2E8F0; border-radius: 7px; padding: 4px 9px;
+        flex: 0 0 auto; background: #1E2228; border: 1px solid #3A414F;
+        color: #F3F3EE; border-radius: 5px; padding: 4px 9px;
         font-family: 'JetBrains Mono', monospace; font-size: 11.5px; cursor: pointer;
       }
       .vl-tab-chip.is-active {
-        background: rgba(229,160,13,0.18); border-color: #E5A00D; color: #FFE3A3;
+        background: rgba(71,184,64,0.2); border-color: #47B840; color: #8DF087;
       }
     `;
     document.head.appendChild(st);
@@ -1573,14 +1573,132 @@ els.chatForm.addEventListener('submit', () => {
   clearTabSuggestions();
 });
 
+function syncAutoEatVisibility() {
+  const autoEatInput = document.getElementById('toggle-auto-eat');
+  const autoEatRow = autoEatInput?.closest('.afk-row');
+  if (!autoEatRow) return;
+  autoEatRow.classList.toggle('hidden', !state.ownerEdition);
+}
+
+function syncLicenseUi(lic) {
+  state.license = lic || state.license || { licensed: state.ownerEdition };
+  const modal = document.getElementById('license-modal');
+  const chip = document.getElementById('btn-license-chip');
+  const chipLabel = document.getElementById('license-chip-label');
+  if (chip && chipLabel) {
+    if (state.ownerEdition) {
+      chip.classList.remove('hidden');
+      chipLabel.textContent = 'OWNER';
+      chip.style.borderColor = '#47B840';
+      chip.style.color = '#8DF087';
+    } else if (state.license?.licensed) {
+      chip.classList.remove('hidden');
+      chipLabel.textContent = state.license.lifetime ? 'LIFETIME' : 'LICENSED';
+      chip.style.borderColor = '#47B840';
+      chip.style.color = '#8DF087';
+    } else {
+      chip.classList.remove('hidden');
+      chipLabel.textContent = 'UNLOCK';
+      chip.style.borderColor = '#E53935';
+      chip.style.color = '#FF7A75';
+    }
+  }
+  if (!modal) return;
+  if (!state.ownerEdition && !state.license?.licensed) {
+    if (!modal.open) modal.showModal();
+  } else if (modal.open) {
+    modal.close();
+  }
+}
+
+(function wireLicenseModal() {
+  const modal = document.getElementById('license-modal');
+  const form = document.getElementById('license-modal-form');
+  const input = document.getElementById('license-key-input');
+  const errEl = document.getElementById('license-error-msg');
+  const btn = document.getElementById('btn-license-activate');
+  const chip = document.getElementById('btn-license-chip');
+  if (chip && modal) {
+    chip.addEventListener('click', () => {
+      if (state.ownerEdition) return;
+      if (errEl) errEl.textContent = '';
+      if (input && state.license?.key) input.value = state.license.key;
+      if (!modal.open) modal.showModal();
+    });
+  }
+  if (form && input && btn) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const key = input.value.trim().toUpperCase();
+      if (!key) return;
+      btn.disabled = true;
+      btn.textContent = 'Verifying…';
+      if (errEl) errEl.textContent = '';
+      try {
+        const res = await fetch('/api/license/activate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          if (errEl) errEl.textContent = data.error || 'Invalid license key.';
+          return;
+        }
+        syncLicenseUi(data.license);
+        showToast('VeltLauncher PC unlocked!', 'success');
+      } catch (err) {
+        if (errEl) errEl.textContent = err.message || 'Network error.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Verify & Unlock';
+      }
+    });
+  }
+})();
+
+// Native Desktop Keyboard Movement (WASD / Space) when not typing inside a form field
+(function wireDesktopKeyboard() {
+  const keyMap = { KeyW: 'forward', KeyS: 'back', KeyA: 'left', KeyD: 'right', Space: 'jump' };
+  const held = new Set();
+  const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  window.addEventListener('keydown', (e) => {
+    if (isTyping(document.activeElement) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const ctrl = keyMap[e.code];
+    if (!ctrl || held.has(ctrl)) return;
+    held.add(ctrl);
+    e.preventDefault();
+    socket.emit('control', { control: ctrl, state: true });
+  });
+  window.addEventListener('keyup', (e) => {
+    const ctrl = keyMap[e.code];
+    if (!ctrl || !held.has(ctrl)) return;
+    held.delete(ctrl);
+    socket.emit('control', { control: ctrl, state: false });
+  });
+  window.addEventListener('blur', () => {
+    for (const ctrl of held) socket.emit('control', { control: ctrl, state: false });
+    held.clear();
+  });
+})();
+
+socket.on('licenseUpdated', (lic) => {
+  syncLicenseUi(lic);
+});
+
 socket.on('bootstrap', (data) => {
   if (data && typeof data.ownerEdition === 'boolean') {
     state.ownerEdition = data.ownerEdition;
     ensureOwnerWelcomeToggle();
+    syncAutoEatVisibility();
+  }
+  if (data && data.license) {
+    syncLicenseUi(data.license);
   }
 });
 socket.on('configUpdate', () => {
   ensureOwnerWelcomeToggle();
+  syncAutoEatVisibility();
 });
 
 ensureTabCompleteUI();

@@ -388,19 +388,17 @@
   <!-- Grass Block Logo Sprite -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
-      <symbol id="velt-logo" viewBox="0 0 16 16" shape-rendering="crispEdges">
-        <rect width="16" height="16" fill="#6f4c30"/>
-        <rect width="16" height="4" fill="#47b840"/>
-        <rect x="0" y="4" width="3" height="2" fill="#47b840"/>
-        <rect x="5" y="4" width="2" height="1" fill="#47b840"/>
-        <rect x="8" y="4" width="3" height="2" fill="#47b840"/>
-        <rect x="13" y="4" width="3" height="1" fill="#47b840"/>
-        <rect x="2" y="1" width="2" height="1" fill="#66d45e"/>
-        <rect x="9" y="0" width="3" height="1" fill="#66d45e"/>
-        <rect x="12" y="2" width="2" height="1" fill="#358f2f"/>
-        <rect x="3" y="9" width="2" height="2" fill="#593c25"/>
-        <rect x="10" y="11" width="3" height="2" fill="#593c25"/>
-        <rect x="6" y="13" width="2" height="1" fill="#825a3a"/>
+      <symbol id="velt-logo" viewBox="0 0 108 108">
+        <rect width="108" height="108" rx="18" fill="#141619"/>
+        <path d="M22,12 L86,12 L96,22 L96,86 L86,96 L22,96 L12,86 L12,22 Z" fill="#1e2228" stroke="#3a414f" stroke-width="2.5"/>
+        <path d="M27,12 L81,12 L77,16 L31,16 Z" fill="#47b840"/>
+        <path d="M28,35 L39.5,35 L54.5,71 L69.5,35 L81,35 L64.5,75 L82,75 L78.5,83.5 L49,83.5 Z" fill="#0d0f12"/>
+        <path d="M26,33 L37.5,33 L53,69 L68.5,33 L80,33 L62.8,72.5 L80,72.5 L76.5,81 L47.5,81 Z" fill="#f3f3ee"/>
+        <path d="M53,19.5 L65.5,34.5 L58.8,34.5 L53,27.6 L47.2,34.5 L40.5,34.5 Z" fill="#47b840"/>
+        <path d="M53,19.5 L65.5,34.5 L62.2,34.5 L53,23.5 L43.8,34.5 L40.5,34.5 Z" fill="#66d45e"/>
+        <path d="M53,38 L58.5,44.5 L53,51 L47.5,44.5 Z" fill="#47b840"/>
+        <path d="M53,38 L58.5,44.5 L53,44.5 Z" fill="#66d45e"/>
+        <path d="M53,16 L55.4,19 L53,22 L50.6,19 Z" fill="#e8b339"/>
       </symbol>
     </defs>
   </svg>
@@ -505,8 +503,12 @@
       <form id="create-form">
         <div class="create-grid">
           <div class="field">
-            <label for="new-note">Buyer / Discord Note</label>
-            <input id="new-note" placeholder="e.g. @buyer123">
+            <label for="new-discord">Discord User / ID (Auto-DM)</label>
+            <input id="new-discord" placeholder="e.g. CritCat or User ID">
+          </div>
+          <div class="field">
+            <label for="new-note">Buyer Note</label>
+            <input id="new-note" placeholder="Optional note">
           </div>
           <div class="field">
             <label for="new-amount">Amount</label>
@@ -542,9 +544,15 @@
             </select>
           </div>
         </div>
-        <div style="display:flex;justify-content:flex-end;margin-top:10px;gap:8px;align-items:center;flex-wrap:wrap;">
-          <span id="selected-plan-hint" class="sub mono">Plan: Monthly (30 Days)</span>
-          <button id="btn-create" type="submit" class="btn">Generate Key</button>
+        <div style="display:flex;justify-content:space-between;margin-top:10px;gap:10px;align-items:center;flex-wrap:wrap;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
+            <input id="new-send-dm" type="checkbox" checked style="width:auto;">
+            Auto-DM key &amp; grant 🛒 Customer role
+          </label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="selected-plan-hint" class="sub mono">Plan: Monthly (30 Days)</span>
+            <button id="btn-create" type="submit" class="btn">Generate Key</button>
+          </div>
         </div>
       </form>
 
@@ -552,6 +560,7 @@
         <div style="min-width:220px;">
           <div class="sub"><strong id="created-heading">Key Ready:</strong></div>
           <div id="created-keys-list" class="created-keys-list"></div>
+          <div id="created-dm-status" class="sub" style="margin-top:5px;font-weight:600;"></div>
         </div>
         <div style="display:flex;gap:7px;flex-wrap:wrap;">
           <button id="btn-copy-new" type="button" class="btn-ghost">Copy Key(s)</button>
@@ -691,6 +700,34 @@
     </form>
   </dialog>
 
+  <!-- Send / Resend Key DM Dialog -->
+  <dialog id="dm-dialog" closedby="any" aria-labelledby="dm-dialog-title">
+    <div class="dlg-head">
+      <div>
+        <h2 id="dm-dialog-title">Send Key via Discord DM</h2>
+        <div id="dm-key-label" class="sub mono"></div>
+      </div>
+      <button type="button" class="btn-ghost btn-sm" id="dm-close-x" aria-label="Close dialog">Close</button>
+    </div>
+    <form id="dm-form">
+      <div class="dlg-body">
+        <div class="field">
+          <label for="dm-target-input">Discord Username or User ID</label>
+          <input id="dm-target-input" placeholder="e.g. CritCat or 1506397142170861581" required>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
+          <input id="dm-grant-role" type="checkbox" checked style="width:auto;">
+          Also grant 🛒 Customer role in VeltLauncher Discord
+        </label>
+        <div id="dm-status-msg" class="sub" style="font-weight:600;"></div>
+      </div>
+      <div class="dlg-foot">
+        <button type="button" class="btn-ghost" id="dm-cancel">Cancel</button>
+        <button type="submit" class="btn" id="dm-submit">Send DM Now</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Activity Audit Log Modal (Native Light-Dismiss Dialog) -->
   <dialog id="audit-dialog" closedby="any" aria-labelledby="audit-dialog-title">
     <div class="dlg-head">
@@ -722,6 +759,7 @@
     let selectedPlanName = 'Monthly (30 Days)';
     let lastCreatedKeys = [];
     let editingKey = null;
+    let dmKey = null;
     let pollEnabled = true;
     let pollTimer = null;
     let toastTimer = null;
@@ -939,6 +977,10 @@
           Number(k.priceUsd) > 0 ? `$${Number(k.priceUsd).toFixed(2)}` : ''
         ].filter(Boolean).join(' · ');
 
+        const dmBadge = k.dmDeliveredAt
+          ? `<div class="sub mono" style="color:var(--emerald-ink);">DM ✓ ${esc(k.discordUsername ? '@' + k.discordUsername : k.discordTarget || 'sent')}${k.customerRoleAssigned ? ' · 🛒' : ''}</div>`
+          : '';
+
         return `<tr>
           <th scope="row">
             <button type="button" class="key-btn" onclick="copyText('${esc(k.key)}', 'Copied ${esc(k.key)}')" title="Click to copy">${esc(k.key)}</button>
@@ -948,6 +990,7 @@
           <td>
             <div>${k.note ? `<strong>${esc(k.note)}</strong>` : '<span class="sub">—</span>'}</div>
             ${planLine ? `<div class="sub mono">${planLine}</div>` : ''}
+            ${dmBadge}
           </td>
           <td>
             <div class="sub mono num">${activeCount}/${maxDev} active${k.connectionState && k.online ? ` · ${esc(k.connectionState)}` : ''}</div>
@@ -959,6 +1002,7 @@
           </td>
           <td>
             <div class="actions">
+              <button type="button" class="btn-ghost btn-sm" onclick="openDmDialog('${esc(k.key)}')">DM</button>
               <button type="button" class="btn-ghost btn-sm" onclick="openEdit('${esc(k.key)}')">Edit</button>
               ${!k.lifetime ? `<button type="button" class="btn-ghost btn-sm" onclick="quickExtend('${esc(k.key)}', 7)">+7d</button>` : ''}
               <button type="button" class="btn-ghost btn-sm" onclick="toggleAds('${esc(k.key)}', ${k.adFree === false})">${k.adFree !== false ? 'Ads On' : 'Ad-Free'}</button>
@@ -1009,6 +1053,17 @@
     }
 
     window.copyText = copyText;
+    window.openDmDialog = (key) => {
+      const rec = allKeys.find((k) => k.key === key);
+      if (!rec) return;
+      dmKey = key;
+      $('dm-key-label').textContent = key;
+      $('dm-target-input').value = rec.discordUsername || rec.discordTarget || rec.note || '';
+      $('dm-grant-role').checked = true;
+      $('dm-status-msg').textContent = '';
+      $('dm-status-msg').style.color = '';
+      $('dm-dialog').showModal();
+    };
     window.openEdit = (key) => {
       const rec = allKeys.find((k) => k.key === key);
       if (!rec) return;
@@ -1146,26 +1201,76 @@
       e.preventDefault();
       const unit = $('new-unit').value;
       const amount = Number($('new-amount').value || 1);
-      const note = $('new-note').value.trim();
+      const discordTarget = $('new-discord').value.trim();
+      const sendDm = Boolean(discordTarget) && $('new-send-dm').checked;
+      const note = $('new-note').value.trim() || (discordTarget ? `@${discordTarget.replace(/^@+/, '')}` : '');
       const priceUsd = Number($('new-price').value || 0);
       const maxDevices = Number($('new-maxdev').value || 2);
       const count = Number($('new-count').value || 1);
       const adFree = $('new-adfree').value !== 'false';
+      const btn = $('btn-create');
+      btn.disabled = true;
+      btn.textContent = sendDm ? 'Generating & DMing…' : 'Generating…';
       try {
         const res = await api('POST', '/api/admin/keys', {
           note, planName: selectedPlanName, unit, amount,
-          lifetime: unit === 'lifetime', adFree, priceUsd, maxDevices, count
+          lifetime: unit === 'lifetime', adFree, priceUsd, maxDevices, count,
+          discordTarget, sendDm, assignCustomerRole: true
         });
         lastCreatedKeys = Array.isArray(res.keys) ? res.keys : (res.key ? [res.key] : []);
         $('created-heading').textContent = lastCreatedKeys.length > 1
           ? `${lastCreatedKeys.length} Keys Generated:`
           : 'New Key Ready:';
         $('created-keys-list').innerHTML = lastCreatedKeys.map((k) => `<span class="key-chip">${esc(k.key)}</span>`).join('');
+        const dmStatus = $('created-dm-status');
+        if (res.delivery?.ok) {
+          dmStatus.textContent = `DM sent to @${res.delivery.deliveredTo?.username || discordTarget}${res.delivery.roleAssigned ? ' (+ 🛒 Customer role assigned)' : ''}`;
+          dmStatus.style.color = 'var(--emerald-ink)';
+        } else if (res.delivery && !res.delivery.ok) {
+          dmStatus.textContent = `Key created, but DM failed: ${res.delivery.error || 'unknown error'} — use Copy Buyer Message or row DM button.`;
+          dmStatus.style.color = 'var(--amber-ink)';
+        } else {
+          dmStatus.textContent = '';
+        }
         $('created-banner').classList.remove('hidden');
         $('new-note').value = '';
-        showToast(lastCreatedKeys.length > 1 ? `Generated ${lastCreatedKeys.length} keys` : 'Key generated');
+        $('new-discord').value = '';
+        showToast(res.delivery?.ok ? `Key created & DM'd to @${res.delivery.deliveredTo?.username || discordTarget}` : (lastCreatedKeys.length > 1 ? `Generated ${lastCreatedKeys.length} keys` : 'Key generated'));
         loadKeys();
-      } catch (err) { showToast(err.message); }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Generate Key';
+      }
+    };
+
+    $('dm-close-x').onclick = () => $('dm-dialog').close();
+    $('dm-cancel').onclick = () => $('dm-dialog').close();
+    $('dm-form').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!dmKey) return;
+      const discordTarget = $('dm-target-input').value.trim();
+      const assignCustomerRole = $('dm-grant-role').checked;
+      const submitBtn = $('dm-submit');
+      const statusEl = $('dm-status-msg');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Sending…';
+      statusEl.textContent = '';
+      try {
+        const res = await api('POST', `/api/admin/keys/${encodeURIComponent(dmKey)}/deliver`, { discordTarget, assignCustomerRole });
+        statusEl.textContent = `DM sent to @${res.delivery?.deliveredTo?.username || discordTarget}${res.delivery?.roleAssigned ? ' (+ 🛒 Customer role)' : ''}`;
+        statusEl.style.color = 'var(--emerald-ink)';
+        showToast(`DM sent to @${res.delivery?.deliveredTo?.username || discordTarget}`);
+        await loadKeys();
+        setTimeout(() => $('dm-dialog').close(), 900);
+      } catch (err) {
+        statusEl.textContent = err.message || 'Failed to send DM';
+        statusEl.style.color = 'var(--red-ink)';
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Send DM Now';
+      }
     };
 
     $('btn-copy-new').onclick = () => copyText(lastCreatedKeys.map((k) => k.key).join('\n'), 'Copied key(s)');

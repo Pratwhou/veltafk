@@ -57,6 +57,9 @@ import org.geysermc.mcprotocollib.protocol.data.game.command.CommandNode
 import org.geysermc.mcprotocollib.protocol.data.game.command.CommandParser
 import org.geysermc.mcprotocollib.protocol.data.game.command.CommandType
 import org.geysermc.mcprotocollib.protocol.data.game.chunk.ChunkSection
+import org.geysermc.mcprotocollib.protocol.data.game.entity.Effect
+import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.AttributeType
+import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.ModifierOperation
 import org.geysermc.mcprotocollib.protocol.data.game.entity.`object`.Direction
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.HandPreference
@@ -99,7 +102,12 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.Clie
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundMoveEntityPosPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundMoveEntityPosRotPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundRemoveEntitiesPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundRemoveMobEffectPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundSetEntityMotionPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundTeleportEntityPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundUpdateAttributesPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundUpdateMobEffectPacket
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerAbilitiesPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundSetHealthPacket
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerClosePacket
@@ -140,7 +148,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 interface EngineCallbacks {
     fun onStateChanged(state: ConnectionState, message: String, username: String? = null)
@@ -191,6 +201,7 @@ class MinecraftClientEngine(
     private val chunkColumns = ConcurrentHashMap<Long, ChunkColumn>()
     private val javaAirStates = ConcurrentHashMap.newKeySet<Int>().apply { add(0) }
     private val nearbySeenPlayers = ConcurrentHashMap<Int, Long>()
+    private val nearbyInRange = ConcurrentHashMap.newKeySet<Int>()
     private val dimensionSpecs = ConcurrentHashMap<Int, Pair<Int, Int>>()
     private val inventory = ConcurrentHashMap<Int, InventorySlot>()
     private val openContainerSlots = ConcurrentHashMap<Int, InventorySlot>()
@@ -222,9 +233,31 @@ class MinecraftClientEngine(
     @Volatile private var lastSentYaw: Float = Float.NaN
     @Volatile private var lastSentPitch: Float = Float.NaN
     @Volatile private var lastSentOnGround: Boolean = false
+    @Volatile private var selfEntityId: Int = -1
+    @Volatile private var velX: Double = 0.0
+    @Volatile private var velY: Double = 0.0
+    @Volatile private var velZ: Double = 0.0
+    @Volatile private var attrMoveSpeed: Double = 0.1
+    @Volatile private var attrGravity: Double = 0.08
+    @Volatile private var attrJumpStrength: Double = 0.42
+    @Volatile private var attrSneakingSpeed: Double = 0.3
+    @Volatile private var isFlyingState: Boolean = false
+    @Volatile private var flySpeedState: Double = 0.05
+    @Volatile private var jumpBoostAmp: Int = -1
+    @Volatile private var slowFallingActive: Boolean = false
+    @Volatile private var levitationAmp: Int = -1
+    @Volatile private var lastMoveResetLogMs: Long = 0L
+    @Volatile private var onGroundState: Boolean = true
+    @Volatile private var jumpGroundY: Double = 0.0
+    @Volatile private var jumpRequested: Boolean = false
+    @Volatile private var lastSentInputMask: Int = 0
     @Volatile private var pendingSwing: Boolean = false
     @Volatile private var pendingInputDirty: Boolean = false
     @Volatile private var inputActiveSent: Boolean = false
+    @Volatile private var heldForward: Float = 0f
+    @Volatile private var heldStrafe: Float = 0f
+    @Volatile private var isWalkingLogged: Boolean = false
+    @Volatile private var lastUnloadedMoveWarnMs: Long = 0L
     @Volatile private var queuedWalkTicks: Int = 0
     @Volatile private var queuedWalkDx: Double = 0.0
     @Volatile private var queuedWalkDz: Double = 0.0
@@ -366,6 +399,7 @@ class MinecraftClientEngine(
         javaAirStates.clear()
         javaAirStates.add(0)
         nearbySeenPlayers.clear()
+        nearbyInRange.clear()
         dimensionSpecs.clear()
         biomeBits = 6
         dimensionMinY = -64
@@ -544,15 +578,16 @@ class MinecraftClientEngine(
         }
         restartCommandLoopJobs()
         tickJob = scope.launch {
-            var nextTickAt = System.currentTimeMillis() + 50L
+            val tickNs = 50_000_000L
+            var nextTickNs = System.nanoTime() + tickNs
             while (isActive) {
-                val now = System.currentTimeMillis()
-                val sleepMs = nextTickAt - now
+                val nowNs = System.nanoTime()
+                val sleepMs = (nextTickNs - nowNs) / 1_000_000L
                 if (sleepMs > 0L) {
                     delay(sleepMs)
                 }
-                val after = System.currentTimeMillis()
-                nextTickAt = if (after - nextTickAt > 250L) after + 50L else nextTickAt + 50L
+                val afterNs = System.nanoTime()
+                nextTickNs = if (afterNs - nextTickNs > 100_000_000L) afterNs + tickNs else nextTickNs + tickNs
                 val s = session
                 if (s?.isConnected == true && sentPlayerLoaded) {
                     runJavaClientTick(s)
@@ -570,9 +605,29 @@ class MinecraftClientEngine(
             lastSentYaw = Float.NaN
             lastSentPitch = Float.NaN
             lastSentOnGround = false
+            velX = 0.0
+            velY = 0.0
+            velZ = 0.0
+            attrMoveSpeed = 0.1
+            attrGravity = 0.08
+            attrJumpStrength = 0.42
+            attrSneakingSpeed = 0.3
+            isFlyingState = false
+            flySpeedState = 0.05
+            jumpBoostAmp = -1
+            slowFallingActive = false
+            levitationAmp = -1
+            lastMoveResetLogMs = 0L
+            onGroundState = true
+            jumpGroundY = 0.0
+            jumpRequested = false
+            lastSentInputMask = 0
             pendingSwing = false
             pendingInputDirty = false
             inputActiveSent = false
+            heldForward = 0f
+            heldStrafe = 0f
+            isWalkingLogged = false
             queuedWalkTicks = 0
             queuedWalkDx = 0.0
             queuedWalkDz = 0.0
@@ -584,13 +639,67 @@ class MinecraftClientEngine(
         }
     }
 
+    private fun isAirPhysicsJava(stateId: Int): Boolean =
+        MinecraftCatalog.isAirState(stateId)
+
     private fun isGroundBelow(x: Double, y: Double, z: Double): Boolean {
+        val by = floor(y - 0.005).toInt()
+        val offsets = arrayOf(0.0 to 0.0, -0.299 to -0.299, -0.299 to 0.299, 0.299 to -0.299, 0.299 to 0.299)
+        var anyChunkLoaded = false
+        for ((ox, oz) in offsets) {
+            val bx = floor(x + ox).toInt()
+            val bz = floor(z + oz).toInt()
+            val col = chunkColumns[chunkKey(bx shr 4, bz shr 4)] ?: continue
+            anyChunkLoaded = true
+            val state = getJavaBlockAt(col, bx and 15, by, bz and 15)
+            if (!isAirPhysicsJava(state)) return true
+        }
+        // Default true when chunk isn't loaded yet so we never send false-air horizontal moves that trigger Fly rubberbands
+        return !anyChunkLoaded
+    }
+
+    private fun isBodyBlockedJava(targetX: Double, y: Double, targetZ: Double, curX: Double, curZ: Double): Boolean {
+        val minY = if (y - floor(y) > 0.02) floor(y).toInt() + 1 else floor(y).toInt()
+        val maxY = floor(y + 1.79).toInt()
+        val curMinBx = floor(curX - 0.299).toInt()
+        val curMaxBx = floor(curX + 0.299).toInt()
+        val curMinBz = floor(curZ - 0.299).toInt()
+        val curMaxBz = floor(curZ + 0.299).toInt()
+        val offsets = arrayOf(-0.299 to -0.299, -0.299 to 0.299, 0.299 to -0.299, 0.299 to 0.299)
+        for (by in minY..maxY) {
+            for ((ox, oz) in offsets) {
+                val bx = floor(targetX + ox).toInt()
+                val bz = floor(targetZ + oz).toInt()
+                // Skip blocks already overlapping the current AABB (tall grass, flowers, torches, open doors, water)
+                if (bx in curMinBx..curMaxBx && bz in curMinBz..curMaxBz) continue
+                val col = chunkColumns[chunkKey(bx shr 4, bz shr 4)] ?: continue
+                val state = getJavaBlockAt(col, bx and 15, by, bz and 15)
+                if (isPassableJava(state) || state in 86..101) continue
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isFeetInWaterJava(x: Double, y: Double, z: Double): Boolean {
         val bx = floor(x).toInt()
-        val by = floor(y - 0.05).toInt()
+        val by = floor(y + 0.05).toInt()
         val bz = floor(z).toInt()
         val col = chunkColumns[chunkKey(bx shr 4, bz shr 4)] ?: return false
-        val state = getJavaBlockAt(col, bx and 15, by, bz and 15)
-        return !isPassableJava(state)
+        return getJavaBlockAt(col, bx and 15, by, bz and 15) in 86..101
+    }
+
+    private fun modifyInputSpeedForSquareMovement(ix: Float, iz: Float): Pair<Float, Float> {
+        val length = hypot(ix, iz)
+        if (length <= 0f) return 0f to 0f
+        val mx = ix / length
+        val mz = iz / length
+        val ax = abs(mx)
+        val az = abs(mz)
+        val additional = if (az > ax) ax / az else az / ax
+        val distance = sqrt(1f + additional * additional)
+        val clamped = minOf(length * distance, 1f)
+        return (mx * clamped) to (mz * clamped)
     }
 
     private fun runJavaClientTick(s: Session) {
@@ -598,68 +707,179 @@ class MinecraftClientEngine(
         try {
             synchronized(tickLock) {
                 if (!s.isConnected || !sentPlayerLoaded) return
-                var jumpOnGround: Boolean? = null
 
-                if (queuedJumpTicks > 0) {
-                    if (!inputActiveSent) {
-                        s.send(
-                            ServerboundPlayerInputPacket(
-                                queuedInputForward > 0f,
-                                queuedInputForward < 0f,
-                                queuedInputStrafe < 0f,
-                                queuedInputStrafe > 0f,
-                                true,
-                                sneaking,
-                                false
-                            )
+                // Exact vanilla 0.003 start-of-tick velocity cutoff
+                if (abs(velX) < 0.003) velX = 0.0
+                if (abs(velY) < 0.003) velY = 0.0
+                if (abs(velZ) < 0.003) velZ = 0.0
+
+                val holdingMove = heldForward != 0f || heldStrafe != 0f
+                val f = if (holdingMove) heldForward else if (queuedWalkTicks > 0) queuedInputForward else 0f
+                val st = if (holdingMove) heldStrafe else if (queuedWalkTicks > 0) queuedInputStrafe else 0f
+                val wasOnGround = onGroundState
+                val inWater = isFeetInWaterJava(stats.x, stats.y, stats.z)
+
+                // Ground verification (keep true if chunk isn't loaded yet so we never falsely claim air)
+                if (wasOnGround && velY <= 0.0 && !isFlyingState) {
+                    if (!isGroundBelow(stats.x, stats.y, stats.z)) {
+                        onGroundState = false
+                    }
+                }
+
+                val jumpNow = jumpRequested && (onGroundState || isFlyingState)
+                val inputMask =
+                    (if (f > 0f) 1 else 0) or
+                        (if (f < 0f) 2 else 0) or
+                        (if (st < 0f) 4 else 0) or
+                        (if (st > 0f) 8 else 0) or
+                        (if (jumpNow) 16 else 0) or
+                        (if (sneaking) 32 else 0)
+
+                if (inputMask != lastSentInputMask || pendingInputDirty) {
+                    pendingInputDirty = false
+                    lastSentInputMask = inputMask
+                    s.send(
+                        ServerboundPlayerInputPacket(
+                            f > 0f,
+                            f < 0f,
+                            st < 0f,
+                            st > 0f,
+                            jumpNow,
+                            sneaking,
+                            false
                         )
-                        inputActiveSent = true
+                    )
+                }
+
+                if ((f != 0f || st != 0f) && !isWalkingLogged) {
+                    isWalkingLogged = true
+                    log("MOVE", "Walking (fwd=$f, strafe=$st) from (${stats.x.toInt()}, ${stats.y.toInt()}, ${stats.z.toInt()})")
+                }
+
+                // Exact Vanilla 1.21.5 - 1.21.11 LocalPlayer / GrimAC ModernInputTransformer input math
+                val rawFwd = (if (f > 0f) 1f else 0f) - (if (f < 0f) 1f else 0f)
+                val rawLeft = (if (st < 0f) 1f else 0f) - (if (st > 0f) 1f else 0f)
+                var fwdImp = 0.0
+                var leftImp = 0.0
+                if (rawFwd != 0f || rawLeft != 0f) {
+                    val rawLen = hypot(rawLeft, rawFwd)
+                    var ix = (rawLeft / rawLen) * 0.98f
+                    var iz = (rawFwd / rawLen) * 0.98f
+                    if (sneaking) {
+                        val sneakScale = attrSneakingSpeed.toFloat()
+                        ix *= sneakScale
+                        iz *= sneakScale
                     }
-                    var curY = stats.y + queuedJumpVy
-                    queuedJumpVy = (queuedJumpVy - 0.08) * 0.98
-                    queuedJumpTicks--
-                    val landed = curY <= queuedJumpBaseY || queuedJumpTicks <= 0
-                    if (landed) {
-                        curY = queuedJumpBaseY
-                        queuedJumpTicks = 0
+                    val (sqX, sqZ) = modifyInputSpeedForSquareMovement(ix, iz)
+                    leftImp = sqX.toDouble()
+                    fwdImp = sqZ.toDouble()
+                }
+
+                val moveSpeed: Double
+                if (isFlyingState) {
+                    onGroundState = false
+                    velY = when {
+                        jumpRequested -> flySpeedState * 3.0
+                        sneaking -> -flySpeedState * 3.0
+                        else -> 0.0
                     }
-                    jumpOnGround = landed
-                    stats = stats.copy(y = curY)
+                    jumpRequested = false
+                    moveSpeed = flySpeedState
+                } else {
+                    if (jumpNow) {
+                        val boost = if (jumpBoostAmp >= 0) 0.1 * (jumpBoostAmp + 1) else 0.0
+                        velY = attrJumpStrength + boost
+                        onGroundState = false
+                        jumpRequested = false
+                    } else if (jumpRequested && !onGroundState) {
+                        jumpRequested = false
+                    } else if (wasOnGround && velY == 0.0) {
+                        // Seed vanilla resting tick-start downward velocity right after spawn/teleport
+                        velY = -attrGravity * 0.98
+                    }
+                    moveSpeed = when {
+                        inWater -> 0.02
+                        wasOnGround -> attrMoveSpeed * (0.21600002f / (0.6f * 0.6f * 0.6f)).toDouble()
+                        else -> 0.02
+                    }
+                }
+
+                val rad = Math.toRadians(stats.yaw.toDouble()).toFloat()
+                val sinY = sin(rad).toDouble()
+                val cosY = cos(rad).toDouble()
+                velX += (leftImp * cosY - fwdImp * sinY) * moveSpeed
+                velZ += (fwdImp * cosY + leftImp * sinY) * moveSpeed
+
+                // Apply axis-separated tick movement with chunk-loaded AABB wall & floor clamping
+                var hColl = false
+                val targetX = stats.x + velX
+                val nextX = if (velX != 0.0 && isBodyBlockedJava(targetX, stats.y, stats.z, stats.x, stats.z)) {
+                    velX = 0.0
+                    hColl = true
+                    stats.x
+                } else targetX
+
+                val targetZ = stats.z + velZ
+                val nextZ = if (velZ != 0.0 && isBodyBlockedJava(nextX, stats.y, targetZ, nextX, stats.z)) {
+                    velZ = 0.0
+                    hColl = true
+                    stats.z
+                } else targetZ
+
+                var nextY = stats.y
+                if (isFlyingState) {
+                    nextY = stats.y + velY
+                    velY *= 0.6
+                    onGroundState = false
+                } else {
+                    val candY = stats.y + velY
+                    if (velY <= 0.0 && isGroundBelow(nextX, candY, nextZ)) {
+                        nextY = if (wasOnGround && isGroundBelow(nextX, stats.y, nextZ)) {
+                            stats.y
+                        } else {
+                            floor(candY - 0.005) + 1.0
+                        }
+                        velY = 0.0
+                        onGroundState = true
+                    } else {
+                        nextY = candY
+                        onGroundState = false
+                    }
+                    // End-of-tick gravity & vertical drag
+                    if (levitationAmp >= 0) {
+                        velY += (0.05 * (levitationAmp + 1) - velY) * 0.2
+                    } else {
+                        val effG = if (slowFallingActive && velY <= 0.0) minOf(attrGravity, 0.01) else attrGravity
+                        velY = (velY - effG) * 0.98
+                    }
+                }
+
+                if (nextX != stats.x || nextY != stats.y || nextZ != stats.z) {
+                    stats = stats.copy(x = nextX, y = nextY, z = nextZ)
                     updatedStats = stats
-                    if (queuedJumpTicks == 0) {
-                        queuedInputForward = 0f
-                        queuedInputStrafe = 0f
-                        s.send(ServerboundPlayerInputPacket(false, false, false, false, false, sneaking, false))
-                        inputActiveSent = false
-                    }
-                } else if (queuedWalkTicks > 0) {
-                    if (!inputActiveSent) {
-                        s.send(
-                            ServerboundPlayerInputPacket(
-                                queuedInputForward > 0f,
-                                queuedInputForward < 0f,
-                                queuedInputStrafe < 0f,
-                                queuedInputStrafe > 0f,
-                                false,
-                                sneaking,
-                                false
-                            )
-                        )
-                        inputActiveSent = true
-                    }
-                    stats = stats.copy(x = stats.x + queuedWalkDx, z = stats.z + queuedWalkDz)
-                    updatedStats = stats
+                }
+
+                // Exact Vanilla post-move horizontal drag (block slipperiness 0.6 * 0.91 = 0.546 on ground)
+                val drag = when {
+                    isFlyingState -> 0.91
+                    inWater -> 0.8
+                    wasOnGround -> 0.546
+                    else -> 0.91
+                }
+                velX *= drag
+                velZ *= drag
+                if (abs(velX) < 0.003) velX = 0.0
+                if (abs(velZ) < 0.003) velZ = 0.0
+
+                if (!holdingMove && queuedWalkTicks > 0) {
                     queuedWalkTicks--
                     if (queuedWalkTicks <= 0) {
-                        queuedWalkTicks = 0
                         queuedInputForward = 0f
                         queuedInputStrafe = 0f
-                        s.send(ServerboundPlayerInputPacket(false, false, false, false, false, sneaking, false))
-                        inputActiveSent = false
                     }
-                } else if (pendingInputDirty) {
-                    pendingInputDirty = false
-                    s.send(ServerboundPlayerInputPacket(false, false, false, false, false, sneaking, false))
+                }
+                if (f == 0f && st == 0f && velX == 0.0 && velZ == 0.0) {
+                    isWalkingLogged = false
                 }
 
                 // Exact Vanilla 1.21.11 LocalPlayer.sendPosition() protocol cadence:
@@ -676,17 +896,17 @@ class MinecraftClientEngine(
                     abs(cur.pitch - lastSentPitch) > 1e-4f
                 val sendPos = posChanged || positionReminder >= 20
                 val sendRot = rotChanged
-                val onGroundNow = jumpOnGround ?: isGroundBelow(cur.x, cur.y, cur.z)
+                val onGroundNow = onGroundState
                 val statusChanged = onGroundNow != lastSentOnGround
 
                 if (sendPos && sendRot) {
-                    s.send(ServerboundMovePlayerPosRotPacket(onGroundNow, false, cur.x, cur.y, cur.z, cur.yaw, cur.pitch))
+                    s.send(ServerboundMovePlayerPosRotPacket(onGroundNow, hColl, cur.x, cur.y, cur.z, cur.yaw, cur.pitch))
                 } else if (sendPos) {
-                    s.send(ServerboundMovePlayerPosPacket(onGroundNow, false, cur.x, cur.y, cur.z))
+                    s.send(ServerboundMovePlayerPosPacket(onGroundNow, hColl, cur.x, cur.y, cur.z))
                 } else if (sendRot) {
-                    s.send(ServerboundMovePlayerRotPacket(onGroundNow, false, cur.yaw, cur.pitch))
+                    s.send(ServerboundMovePlayerRotPacket(onGroundNow, hColl, cur.yaw, cur.pitch))
                 } else if (statusChanged) {
-                    s.send(ServerboundMovePlayerStatusOnlyPacket(onGroundNow, false))
+                    s.send(ServerboundMovePlayerStatusOnlyPacket(onGroundNow, hColl))
                 }
 
                 if (sendPos) {
@@ -810,6 +1030,7 @@ class MinecraftClientEngine(
 
             is ClientboundLoginPacket -> {
                 currentUsername = username
+                selfEntityId = packet.entityId
                 applySpawnDimension(packet.commonPlayerSpawnInfo)
                 log("PKT", "ClientboundLoginPacket received (dimY=$dimensionMinY..${dimensionMinY + dimensionHeight - 1}) — sending client settings")
                 try {
@@ -908,7 +1129,7 @@ class MinecraftClientEngine(
                     saturation = packet.saturation
                 )
                 callbacks.onStats(stats)
-                if (newHp < prevHp - 0.1f && sentPlayerLoaded) {
+                if (newHp < prevHp - 0.1f && sentPlayerLoaded && afkSettings.logInteractions) {
                     val dmg = prevHp - newHp
                     val attacker = entities.values
                         .filter { distSq(it.x, it.z, stats.x, stats.z) <= 36.0 }
@@ -920,37 +1141,145 @@ class MinecraftClientEngine(
                 maybeAutoEat()
             }
 
+            is ClientboundUpdateAttributesPacket -> {
+                if (packet.entityId == selfEntityId) {
+                    synchronized(tickLock) {
+                        for (attr in packet.attributes) {
+                            val mods = attr.modifiers.orEmpty()
+                            var v = attr.value
+                            for (m in mods) {
+                                if (m.operation == ModifierOperation.ADD) v += m.amount
+                            }
+                            var total = v
+                            for (m in mods) {
+                                if (m.operation == ModifierOperation.ADD_MULTIPLIED_BASE) total += v * m.amount
+                            }
+                            for (m in mods) {
+                                if (m.operation == ModifierOperation.ADD_MULTIPLIED_TOTAL) total *= (1.0 + m.amount)
+                            }
+                            val idVal = attr.type?.identifier?.value().orEmpty()
+                            when {
+                                attr.type == AttributeType.Builtin.MOVEMENT_SPEED || idVal.endsWith("movement_speed") ->
+                                    attrMoveSpeed = total.coerceIn(0.0, 2.0)
+                                attr.type == AttributeType.Builtin.GRAVITY || idVal.endsWith("gravity") ->
+                                    attrGravity = total.coerceIn(0.0, 1.0)
+                                attr.type == AttributeType.Builtin.JUMP_STRENGTH || idVal.endsWith("jump_strength") ->
+                                    attrJumpStrength = total.coerceIn(0.0, 2.0)
+                                attr.type == AttributeType.Builtin.SNEAKING_SPEED || idVal.endsWith("sneaking_speed") ->
+                                    attrSneakingSpeed = total.coerceIn(0.0, 1.0)
+                            }
+                        }
+                    }
+                }
+            }
+
+            is ClientboundPlayerAbilitiesPacket -> {
+                synchronized(tickLock) {
+                    isFlyingState = packet.isFlying
+                    flySpeedState = packet.flySpeed.toDouble().coerceIn(0.01, 1.0)
+                }
+            }
+
+            is ClientboundUpdateMobEffectPacket -> {
+                if (packet.entityId == selfEntityId) {
+                    synchronized(tickLock) {
+                        when (packet.effect) {
+                            Effect.JUMP_BOOST -> jumpBoostAmp = packet.amplifier
+                            Effect.SLOW_FALLING -> slowFallingActive = true
+                            Effect.LEVITATION -> levitationAmp = packet.amplifier
+                            else -> {}
+                        }
+                    }
+                }
+            }
+
+            is ClientboundRemoveMobEffectPacket -> {
+                if (packet.entityId == selfEntityId) {
+                    synchronized(tickLock) {
+                        when (packet.effect) {
+                            Effect.JUMP_BOOST -> jumpBoostAmp = -1
+                            Effect.SLOW_FALLING -> slowFallingActive = false
+                            Effect.LEVITATION -> levitationAmp = -1
+                            else -> {}
+                        }
+                    }
+                }
+            }
+
+            is ClientboundSetEntityMotionPacket -> {
+                if (packet.entityId == selfEntityId) {
+                    val m = packet.movement
+                    if (m != null) {
+                        synchronized(tickLock) {
+                            velX = m.x
+                            velY = m.y
+                            velZ = m.z
+                            if (m.y > 0.0) onGroundState = false
+                        }
+                    }
+                }
+            }
+
             is ClientboundPlayerPositionPacket -> {
                 val rel = packet.relatives.orEmpty()
                 val pos = packet.position
-                val newX = if (PositionElement.X in rel) stats.x + pos.x else pos.x
-                val newY = if (PositionElement.Y in rel) stats.y + pos.y else pos.y
-                val newZ = if (PositionElement.Z in rel) stats.z + pos.z else pos.z
-                val newYaw = if (PositionElement.Y_ROT in rel) stats.yaw + packet.yRot else packet.yRot
-                val newPitch = (if (PositionElement.X_ROT in rel) stats.pitch + packet.xRot else packet.xRot).coerceIn(-90f, 90f)
-                stats = stats.copy(
-                    x = newX,
-                    y = newY,
-                    z = newZ,
-                    yaw = newYaw,
-                    pitch = newPitch
-                )
-                callbacks.onStats(stats)
+                var updatedStats: PlayerStats? = null
                 try {
                     synchronized(tickLock) {
+                        val prevX = stats.x
+                        val prevY = stats.y
+                        val prevZ = stats.z
+                        val newX = if (PositionElement.X in rel) prevX + pos.x else pos.x
+                        val newY = if (PositionElement.Y in rel) prevY + pos.y else pos.y
+                        val newZ = if (PositionElement.Z in rel) prevZ + pos.z else pos.z
+                        val newYaw = if (PositionElement.Y_ROT in rel) stats.yaw + packet.yRot else packet.yRot
+                        val newPitch = (if (PositionElement.X_ROT in rel) stats.pitch + packet.xRot else packet.xRot).coerceIn(-90f, 90f)
+                        stats = stats.copy(
+                            x = newX,
+                            y = newY,
+                            z = newZ,
+                            yaw = newYaw,
+                            pitch = newPitch
+                        )
+                        updatedStats = stats
+
+                        val correctionDist = sqrt(
+                            (newX - prevX) * (newX - prevX) +
+                                (newY - prevY) * (newY - prevY) +
+                                (newZ - prevZ) * (newZ - prevZ)
+                        )
+                        if (sentPlayerLoaded && correctionDist > 0.15 && (heldForward != 0f || heldStrafe != 0f || queuedWalkTicks > 0 || queuedJumpTicks > 0)) {
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastMoveResetLogMs >= 1000L) {
+                                lastMoveResetLogMs = nowMs
+                                log("MOVE", "Server reset position by ${String.format("%.2f", correctionDist)}m (spd=${String.format("%.3f", attrMoveSpeed)}, g=$onGroundState, fly=$isFlyingState) -> (${newX.toInt()}, ${newY.toInt()}, ${newZ.toInt()})")
+                            }
+                        }
                         sess.send(ServerboundAcceptTeleportationPacket(packet.id))
                         // Vanilla Minecraft ALWAYS sends onGround=false on teleport confirmation
                         sess.send(ServerboundMovePlayerPosRotPacket(false, false, newX, newY, newZ, newYaw, newPitch))
+                        val dm = packet.deltaMovement
+                        val dmx = dm?.x ?: 0.0
+                        val dmy = dm?.y ?: 0.0
+                        val dmz = dm?.z ?: 0.0
+                        velX = if (PositionElement.DELTA_X in rel) velX + dmx else dmx
+                        velY = if (PositionElement.DELTA_Y in rel) velY + dmy else dmy
+                        velZ = if (PositionElement.DELTA_Z in rel) velZ + dmz else dmz
                         lastSentX = newX
                         lastSentY = newY
                         lastSentZ = newZ
                         lastSentYaw = newYaw
                         lastSentPitch = newPitch
                         lastSentOnGround = false
+                        onGroundState = isGroundBelow(newX, newY, newZ)
+                        jumpGroundY = newY
+                        jumpRequested = false
+                        // Preserve lastSentInputMask across teleports — vanilla servers keep ServerPlayer.lastClientInput
                         positionReminder = 0
                         queuedWalkTicks = 0
                         queuedJumpTicks = 0
                         inputActiveSent = false
+                        isWalkingLogged = false
                         if (!sentPlayerLoaded) {
                             sentPlayerLoaded = true
                             sess.send(ServerboundPlayerLoadedPacket.INSTANCE)
@@ -960,6 +1289,7 @@ class MinecraftClientEngine(
                 } catch (e: Throwable) {
                     log("WARN", "Position ack failed: ${e.message}")
                 }
+                updatedStats?.let { callbacks.onStats(it) }
             }
 
             is ClientboundSystemChatPacket -> {
@@ -1004,8 +1334,12 @@ class MinecraftClientEngine(
             }
 
             is ClientboundOpenScreenPacket -> {
-                val (titlePlain, titleSpans) = componentToRich(packet.title)
-                val title = titlePlain.trim().ifBlank { "Menu" }
+                val (titlePlain, rawTitleSpans) = componentToRich(packet.title)
+                val titleSpans = rawTitleSpans.mapNotNull { sp ->
+                    val cleaned = MinecraftCatalog.sanitizeUiText(sp.text)
+                    if (cleaned.isEmpty()) null else sp.copy(text = cleaned)
+                }
+                val title = MinecraftCatalog.sanitizeUiText(titlePlain).ifBlank { "Menu" }
                 val slotCount = containerSlotCount(packet.type)
                 openContainerId = packet.containerId
                 openContainerTitle = title
@@ -1014,6 +1348,9 @@ class MinecraftClientEngine(
                 openContainerSlots.clear()
                 emitOpenContainer()
                 log("PKT", "Server opened screen #${packet.containerId} ($slotCount slots): $title")
+                if (afkSettings.logInteractions) {
+                    log("INTERACT", "Opened menu: $title ($slotCount slots)")
+                }
                 val menuSpans = MinecraftChatFormatter.mergeSpans(
                     listOf(ChatSpan("[Menu] ", colorRgb = 0x7AB8F5, bold = true)) + titleSpans.ifEmpty { listOf(ChatSpan(title)) }
                 )
@@ -1239,13 +1576,15 @@ class MinecraftClientEngine(
         }
 
         val lowerAll = plain.lowercase()
-        if (lowerAll.contains("whispers") || lowerAll.contains("whisper to you") || lowerAll.contains("-> you]")) {
+        if (afkSettings.logInteractions && (lowerAll.contains("whispers") || lowerAll.contains("whisper to you") || lowerAll.contains("-> you]"))) {
             log("INTERACT", "Whisper: ${plain.take(120)}")
         }
         TPA_REQUEST_REGEX.find(plain)?.let { m ->
             val requester = m.groupValues[1].trim()
             if (requester.isNotEmpty()) {
-                log("INTERACT", "TPA request from $requester")
+                if (afkSettings.logInteractions) {
+                    log("INTERACT", "TPA request from $requester")
+                }
                 callbacks.onPendingTpa(PendingTpaPrompt(requester = requester, rawText = plain.take(140)))
             }
         }
@@ -1419,15 +1758,39 @@ class MinecraftClientEngine(
     }
 
     private fun logNearbyInteractions(entList: List<RadarEntity>) {
+        if (!afkSettings.logNearbyPlayers) {
+            nearbyInRange.clear()
+            return
+        }
+        val radius = afkSettings.nearbyLogRadius.coerceIn(4, 48).toDouble()
+        val radiusSq = radius * radius
         val now = System.currentTimeMillis()
+        val currentlyClose = HashSet<Int>()
         for (ent in entList) {
             if (!ent.isPlayer) continue
-            if (distSq(ent.x, ent.z, stats.x, stats.z) <= 36.0) {
+            val dSq = distSq(ent.x, ent.z, stats.x, stats.z)
+            if (dSq <= radiusSq) {
+                currentlyClose.add(ent.id)
+                val d = kotlin.math.sqrt(dSq)
+                val entered = nearbyInRange.add(ent.id)
                 val last = nearbySeenPlayers[ent.id] ?: 0L
-                if (now - last >= 60_000L) {
+                if (entered) {
                     nearbySeenPlayers[ent.id] = now
-                    val d = kotlin.math.sqrt(distSq(ent.x, ent.z, stats.x, stats.z))
-                    log("INTERACT", "${ent.name} is nearby (${String.format("%.1f", d)}m)")
+                    log("INTERACT", "${ent.name} entered nearby (${String.format("%.1f", d)}m)")
+                } else if (now - last >= 60_000L) {
+                    nearbySeenPlayers[ent.id] = now
+                    log("INTERACT", "${ent.name} still nearby (${String.format("%.1f", d)}m)")
+                }
+            }
+        }
+        val iter = nearbyInRange.iterator()
+        while (iter.hasNext()) {
+            val id = iter.next()
+            if (id !in currentlyClose) {
+                iter.remove()
+                val leftName = entList.firstOrNull { it.id == id }?.name ?: entities[id]?.name
+                if (!leftName.isNullOrBlank()) {
+                    log("INTERACT", "$leftName left nearby range")
                 }
             }
         }
@@ -1437,7 +1800,7 @@ class MinecraftClientEngine(
     }
 
     private fun maybeAutoEat() {
-        if (!afkSettings.autoEat || stats.food > 14 || stats.health <= 0f) return
+        if (!BuildConfig.OWNER_EDITION || !afkSettings.autoEat || stats.food > 14 || stats.health <= 0f) return
         val now = System.currentTimeMillis()
         if (now - lastAutoEatMs < 6_000L) return
         val foodSlot = (36..44).firstOrNull { slotIdx ->
@@ -1553,31 +1916,62 @@ class MinecraftClientEngine(
         }
     }
 
+    fun setMovementInput(forward: Float, strafe: Float) {
+        if (bedrockEngine.isConnected) {
+            bedrockEngine.setMovementInput(forward, strafe)
+            return
+        }
+        val sess = session
+        if (sess == null || !sess.isConnected) return
+        if (!sentPlayerLoaded && (forward != 0f || strafe != 0f)) {
+            val now = System.currentTimeMillis()
+            if (now - lastUnloadedMoveWarnMs > 2_000L) {
+                lastUnloadedMoveWarnMs = now
+                log("MOVE", "Waiting for server spawn confirmation before walking...")
+            }
+            return
+        }
+        synchronized(tickLock) {
+            val changed = heldForward != forward || heldStrafe != strafe
+            heldForward = forward
+            heldStrafe = strafe
+            if (changed) {
+                pendingInputDirty = true
+                if (forward == 0f && strafe == 0f) {
+                    queuedWalkTicks = 0
+                }
+            }
+        }
+    }
+
     fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) {
         if (bedrockEngine.isConnected) {
             bedrockEngine.moveStep(forward, strafe, jump)
             return
         }
         val sess = session ?: return
-        if (!sess.isConnected || !sentPlayerLoaded) return
+        if (!sess.isConnected) return
+        if (!sentPlayerLoaded) {
+            val now = System.currentTimeMillis()
+            if (now - lastUnloadedMoveWarnMs > 2_000L) {
+                lastUnloadedMoveWarnMs = now
+                log("MOVE", "Waiting for server spawn confirmation before moving...")
+            }
+            return
+        }
         synchronized(tickLock) {
             if (jump) {
-                queuedWalkTicks = 0
-                queuedJumpBaseY = stats.y
-                queuedJumpVy = 0.42
-                queuedJumpTicks = 10
-                queuedInputForward = forward
-                queuedInputStrafe = strafe
-                inputActiveSent = false
+                jumpRequested = true
+                jumpGroundY = stats.y
+                if (forward != 0f || strafe != 0f) {
+                    queuedInputForward = forward
+                    queuedInputStrafe = strafe
+                }
+                log("MOVE", "Jump")
             } else if (forward != 0f || strafe != 0f) {
-                val step = if (sneaking) 0.065 else 0.215
-                val rad = Math.toRadians(stats.yaw.toDouble())
-                queuedWalkDx = (-sin(rad) * forward - cos(rad) * strafe) * step
-                queuedWalkDz = (cos(rad) * forward - sin(rad) * strafe) * step
                 queuedInputForward = forward
                 queuedInputStrafe = strafe
                 queuedWalkTicks = 5
-                inputActiveSent = false
             }
         }
     }
@@ -1832,24 +2226,74 @@ class MinecraftClientEngine(
         var displayName: String? = null
         var displaySpans: List<ChatSpan> = emptyList()
         var lore: List<String> = emptyList()
+        var loreSpans: List<List<ChatSpan>> = emptyList()
         var enchanted = false
         var damage = 0
         var maxDamage = 0
+        var overrideModelId = ""
+        var headTextureUrl = ""
+        var tintRgb: Int? = null
         try {
             val comps = stack.dataComponentsPatch
             if (comps != null) {
+                val itemModelKey = comps.get(DataComponentTypes.ITEM_MODEL)
+                if (itemModelKey != null && itemModelKey.namespace().equals("minecraft", ignoreCase = true)) {
+                    overrideModelId = itemModelKey.value().trim().lowercase()
+                }
+                val profileComp = comps.get(DataComponentTypes.PROFILE)
+                if (profileComp != null) {
+                    val texProp = profileComp.profile?.getProperty("textures")
+                    val b64 = texProp?.value
+                    if (!b64.isNullOrBlank()) {
+                        val decoded = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+                        val urlStr = srvJson.parseToJsonElement(decoded)
+                            .jsonObject["textures"]?.jsonObject?.get("SKIN")?.jsonObject?.get("url")?.jsonPrimitive?.content
+                        if (!urlStr.isNullOrBlank()) {
+                            headTextureUrl = urlStr.replaceFirst("http://", "https://")
+                        }
+                    }
+                }
+                val dyed = comps.get(DataComponentTypes.DYED_COLOR)
+                if (dyed != null && dyed != 0) {
+                    tintRgb = dyed and 0xFFFFFF
+                } else {
+                    val potColor = comps.get(DataComponentTypes.POTION_CONTENTS)?.customColor
+                    if (potColor != null && potColor != -1 && potColor != 0) {
+                        tintRgb = potColor and 0xFFFFFF
+                    }
+                }
                 val nameComp = comps.get(DataComponentTypes.CUSTOM_NAME)
                     ?: comps.get(DataComponentTypes.ITEM_NAME)
                 if (nameComp != null) {
                     val (plain, spans) = componentToRich(nameComp)
-                    if (plain.isNotBlank()) {
-                        displayName = plain.trim()
-                        displaySpans = spans
+                    val cleanPlain = MinecraftCatalog.sanitizeUiText(plain)
+                    if (cleanPlain.isNotBlank()) {
+                        displayName = cleanPlain
+                        displaySpans = spans.mapNotNull { sp ->
+                            val ct = MinecraftCatalog.sanitizeUiText(sp.text)
+                            if (ct.isEmpty()) null else sp.copy(text = ct)
+                        }
                     }
                 }
                 val loreList = comps.get(DataComponentTypes.LORE)
                 if (!loreList.isNullOrEmpty()) {
-                    lore = loreList.mapNotNull { componentToPlain(it).trim().takeIf { l -> l.isNotEmpty() } }
+                    val plainOut = mutableListOf<String>()
+                    val spansOut = mutableListOf<List<ChatSpan>>()
+                    for (entry in loreList) {
+                        val (lp, ls) = componentToRich(entry)
+                        val cleanLine = MinecraftCatalog.sanitizeUiText(lp)
+                        if (cleanLine.isNotEmpty()) {
+                            plainOut.add(cleanLine)
+                            spansOut.add(
+                                ls.mapNotNull { sp ->
+                                    val ct = MinecraftCatalog.sanitizeUiText(sp.text)
+                                    if (ct.isEmpty()) null else sp.copy(text = ct)
+                                }
+                            )
+                        }
+                    }
+                    lore = plainOut
+                    loreSpans = spansOut
                 }
                 val ench = comps.get(DataComponentTypes.ENCHANTMENTS)
                 val stored = comps.get(DataComponentTypes.STORED_ENCHANTMENTS)
@@ -1862,17 +2306,23 @@ class MinecraftClientEngine(
             }
         } catch (_: Throwable) {
         }
+        val baseMaterialId = MinecraftCatalog.resolveMaterialId(stack.id)
+        val baseMaterial = MinecraftCatalog.resolveItemName(stack.id, null)
         val finalName = MinecraftCatalog.resolveItemName(stack.id, displayName)
         if (maxDamage <= 0 && damage > 0) {
-            maxDamage = MinecraftCatalog.inferMaxDurability(finalName)
+            maxDamage = MinecraftCatalog.inferMaxDurability(if (baseMaterialId.isNotBlank()) baseMaterialId.replace('_', ' ') else finalName)
         }
         return InventorySlot(
             slot = slotIdx,
             itemId = stack.id,
             count = stack.amount,
             name = finalName,
+            material = overrideModelId.ifBlank { baseMaterialId },
+            headTextureUrl = headTextureUrl,
+            tintRgb = tintRgb,
             displaySpans = displaySpans,
             lore = lore,
+            loreSpans = loreSpans,
             enchanted = enchanted,
             damage = damage,
             maxDamage = maxDamage
@@ -2033,11 +2483,11 @@ class MinecraftClientEngine(
         val py = floor(stats.y).toInt()
         val pz = floor(stats.z).toInt()
 
-        // Auto-calibrate server's exact air/cave_air state IDs from player's own body & head position
+        // Auto-calibrate server's exact air/cave_air state IDs only at exact integer Y so slabs/carpets/stairs are never poisoned as air
         chunkColumns[chunkKey(px shr 4, pz shr 4)]?.let { selfCol ->
             val feetState = getJavaBlockAt(selfCol, px and 15, py, pz and 15)
             val headState = getJavaBlockAt(selfCol, px and 15, py + 1, pz and 15)
-            if (feetState > 0) javaAirStates.add(feetState)
+            if (abs(stats.y - floor(stats.y)) < 1e-3 && feetState > 0) javaAirStates.add(feetState)
             if (headState > 0) javaAirStates.add(headState)
         }
 

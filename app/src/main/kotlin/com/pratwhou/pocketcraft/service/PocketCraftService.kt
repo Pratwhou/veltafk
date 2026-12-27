@@ -41,7 +41,9 @@ import com.pratwhou.pocketcraft.model.ServerEdition
 import com.pratwhou.pocketcraft.model.ServerEntry
 import com.pratwhou.pocketcraft.model.ServerFormPrompt
 import com.pratwhou.pocketcraft.model.SessionSummary
+import com.pratwhou.pocketcraft.protocol.BedrockClientEngine
 import com.pratwhou.pocketcraft.protocol.EngineCallbacks
+import com.pratwhou.pocketcraft.protocol.MinecraftCatalog
 import com.pratwhou.pocketcraft.protocol.MinecraftClientEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -232,6 +234,7 @@ object PocketCraftController {
         if (appContext != null) return
         val ctx = context.applicationContext
         appContext = ctx
+        MinecraftCatalog.init(ctx)
         val cfgStore = ConfigStore(ctx)
         store = cfgStore
         val loadedConfig = cfgStore.loadConfig()
@@ -668,41 +671,71 @@ object PocketCraftController {
         }
     }
 
+    private var lastStandaloneAuthLabel: String = "main-account"
+    private var lastStandaloneAuthEdition: ServerEdition = ServerEdition.JAVA
+
     fun signInAccount(accountLabel: String = "main-account", edition: ServerEdition = ServerEdition.JAVA, forceFresh: Boolean = false) {
-        val client = authClient ?: return
-        val cleanLabel = accountLabel.trim().ifBlank { "main-account" }
-        if (forceFresh) store?.clearAuthToken(cleanLabel)
+        val cleanLabel = accountLabel.trim().ifBlank { if (edition == ServerEdition.BEDROCK) "bedrock-main" else "java-main" }
+        lastStandaloneAuthLabel = cleanLabel
+        lastStandaloneAuthEdition = edition
+        if (forceFresh) {
+            if (edition == ServerEdition.BEDROCK) {
+                appContext?.let { BedrockClientEngine.clearBedrockAuthToken(it, cleanLabel) }
+            } else {
+                store?.clearAuthToken(cleanLabel)
+            }
+        }
         standaloneAuthJob?.cancel()
+        val edLabel = if (edition == ServerEdition.BEDROCK) "Bedrock / Xbox Live" else "Java Microsoft"
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.AUTHENTICATING,
-                statusMessage = "Starting Microsoft sign-in for $cleanLabel...",
+                statusMessage = "Starting $edLabel sign-in for $cleanLabel...",
                 lastError = null
             )
         }
         appContext?.let { syncServiceState(it, true) }
-        standaloneAuthJob = authScope.launch {
+        standaloneAuthJob = authScope.launch(Dispatchers.IO) {
             try {
-                val auth = client.authenticate(
-                    accountLabel = cleanLabel,
-                    forceRefresh = forceFresh,
-                    onDeviceCode = { code ->
-                        _uiState.update {
-                            it.copy(
-                                msaPrompt = code,
-                                statusMessage = "Approve Microsoft code ${code.userCode} ($cleanLabel)"
-                            )
+                val signedInName = if (edition == ServerEdition.BEDROCK) {
+                    val ctx = appContext ?: throw IllegalStateException("App context not ready")
+                    BedrockClientEngine.authenticateStandalone(
+                        context = ctx,
+                        accountLabel = cleanLabel,
+                        forceFresh = forceFresh,
+                        onDeviceCode = { code ->
+                            _uiState.update {
+                                it.copy(
+                                    msaPrompt = code.copy(edition = ServerEdition.BEDROCK),
+                                    statusMessage = "Approve Bedrock Xbox Live code ${code.userCode} ($cleanLabel)"
+                                )
+                            }
                         }
-                    }
-                )
-                upsertSavedAccount(cleanLabel, edition, auth.username)
+                    )
+                } else {
+                    val client = authClient ?: throw IllegalStateException("Java auth client not ready")
+                    val auth = client.authenticate(
+                        accountLabel = cleanLabel,
+                        forceRefresh = forceFresh,
+                        onDeviceCode = { code ->
+                            _uiState.update {
+                                it.copy(
+                                    msaPrompt = code.copy(edition = ServerEdition.JAVA),
+                                    statusMessage = "Approve Java Microsoft code ${code.userCode} ($cleanLabel)"
+                                )
+                            }
+                        }
+                    )
+                    auth.username
+                }
+                upsertSavedAccount(cleanLabel, edition, signedInName)
                 val anyLive = synchronized(sessionsLock) { sessions.isNotEmpty() }
                 _uiState.update {
                     it.copy(
                         msaPrompt = null,
-                        username = auth.username,
+                        username = signedInName,
                         connectionState = if (anyLive) it.connectionState else ConnectionState.DISCONNECTED,
-                        statusMessage = "Signed in as ${auth.username} ($cleanLabel)",
+                        statusMessage = "Signed in (${edition.name}) as $signedInName ($cleanLabel)",
                         lastError = null
                     )
                 }
@@ -725,7 +758,12 @@ object PocketCraftController {
 
     fun signOutAccount(accountLabel: String = "main-account", edition: ServerEdition? = null) {
         val cleanLabel = accountLabel.trim().ifBlank { "main-account" }
-        store?.clearAuthToken(cleanLabel)
+        if (edition == null || edition == ServerEdition.JAVA) {
+            store?.clearAuthToken(cleanLabel)
+        }
+        if (edition == null || edition == ServerEdition.BEDROCK) {
+            appContext?.let { BedrockClientEngine.clearBedrockAuthToken(it, cleanLabel) }
+        }
         val cur = _uiState.value.config
         val nextAccounts = cur.accounts.filterNot {
             it.label.equals(cleanLabel, ignoreCase = true) && (edition == null || it.edition == edition)
@@ -768,14 +806,22 @@ object PocketCraftController {
 
     fun refreshMsaCode() {
         val srv = synchronized(sessionsLock) { activeSessionLocked()?.server }
-        if (srv != null) {
-            store?.clearAuthToken(srv.accountLabel)
+        if (srv != null && standaloneAuthJob?.isActive != true) {
+            if (srv.edition == ServerEdition.BEDROCK) {
+                appContext?.let { BedrockClientEngine.clearBedrockAuthToken(it, srv.accountLabel) }
+            } else {
+                store?.clearAuthToken(srv.accountLabel)
+            }
             connect(srv, forceFreshAuth = true)
         } else {
-            val acc = _uiState.value.config.accounts.firstOrNull()
-            val lbl = acc?.label ?: "main-account"
-            store?.clearAuthToken(lbl)
-            signInAccount(lbl, acc?.edition ?: ServerEdition.JAVA, forceFresh = true)
+            val lbl = lastStandaloneAuthLabel
+            val ed = lastStandaloneAuthEdition
+            if (ed == ServerEdition.BEDROCK) {
+                appContext?.let { BedrockClientEngine.clearBedrockAuthToken(it, lbl) }
+            } else {
+                store?.clearAuthToken(lbl)
+            }
+            signInAccount(lbl, ed, forceFresh = true)
         }
     }
 
@@ -796,6 +842,7 @@ object PocketCraftController {
     }
 
     fun sendChat(message: String) = currentEngine()?.sendChat(message)
+    fun setMovementInput(forward: Float, strafe: Float) = currentEngine()?.setMovementInput(forward, strafe)
     fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) = currentEngine()?.moveStep(forward, strafe, jump)
     fun turn(deltaYaw: Float, deltaPitch: Float) = currentEngine()?.turn(deltaYaw, deltaPitch)
     fun swingArm() = currentEngine()?.swingArm()

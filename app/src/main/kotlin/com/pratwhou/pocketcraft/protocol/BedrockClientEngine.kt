@@ -18,6 +18,7 @@ import com.pratwhou.pocketcraft.model.OpenContainer
 import com.pratwhou.pocketcraft.model.PendingTpaPrompt
 import com.pratwhou.pocketcraft.model.PlayerStats
 import com.pratwhou.pocketcraft.model.RadarEntity
+import com.pratwhou.pocketcraft.model.ServerEdition
 import com.pratwhou.pocketcraft.model.ServerEntry
 import com.pratwhou.pocketcraft.model.ServerFormPrompt
 import io.netty.bootstrap.Bootstrap
@@ -135,6 +136,7 @@ import org.cloudburstmc.protocol.bedrock.packet.ResourcePackClientResponsePacket
 import org.cloudburstmc.protocol.bedrock.packet.ResourcePackStackPacket
 import org.cloudburstmc.protocol.bedrock.packet.ResourcePacksInfoPacket
 import org.cloudburstmc.protocol.bedrock.packet.ServerToClientHandshakePacket
+import org.cloudburstmc.protocol.bedrock.packet.SetEntityMotionPacket
 import org.cloudburstmc.protocol.bedrock.packet.SetLocalPlayerAsInitializedPacket
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket
 import org.cloudburstmc.protocol.bedrock.packet.SubChunkPacket
@@ -176,7 +178,9 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Native Android Minecraft Bedrock Edition engine (RakNet UDP + Xbox Live MSA Auth).
@@ -234,6 +238,7 @@ class BedrockClientEngine(
     private val entities = ConcurrentHashMap<Long, RadarEntity>()
     private val uniqueToRuntimeId = ConcurrentHashMap<Long, Long>()
     private val nearbySeenPlayers = ConcurrentHashMap<Long, Long>()
+    private val nearbyInRange = ConcurrentHashMap.newKeySet<Long>()
     private val inventory = ConcurrentHashMap<Int, InventorySlot>()
     private val hotbarRawItems = ConcurrentHashMap<Int, ItemData>()
     private val bagRawItems = ConcurrentHashMap<Int, ItemData>()
@@ -254,7 +259,13 @@ class BedrockClientEngine(
     @Volatile private var currentHotbarSlot: Int = 0
     @Volatile private var activeForward: Float = 0f
     @Volatile private var activeStrafe: Float = 0f
+    @Volatile private var heldForward: Float = 0f
+    @Volatile private var heldStrafe: Float = 0f
     @Volatile private var activeJumping: Boolean = false
+    @Volatile private var jumpStartPending: Boolean = false
+    @Volatile private var jumpReleasePending: Boolean = false
+    @Volatile private var activeMoveLogged: Boolean = false
+    @Volatile private var lastUnloadedMoveWarnMs: Long = 0L
     @Volatile private var activeDeltaX: Float = 0f
     @Volatile private var activeDeltaY: Float = 0f
     @Volatile private var activeDeltaZ: Float = 0f
@@ -265,6 +276,15 @@ class BedrockClientEngine(
     @Volatile private var queuedJumpTicks: Int = 0
     @Volatile private var queuedJumpBaseY: Double = 0.0
     @Volatile private var queuedJumpVy: Double = 0.0
+    @Volatile private var velX: Double = 0.0
+    @Volatile private var velY: Double = 0.0
+    @Volatile private var velZ: Double = 0.0
+    @Volatile private var attrMoveSpeed: Double = 0.1
+    @Volatile private var activeHorizCollision: Boolean = false
+    @Volatile private var lastSneakSent: Boolean = false
+    @Volatile private var onGroundState: Boolean = true
+    @Volatile private var jumpGroundY: Double = 0.0
+    @Volatile private var jumpRequested: Boolean = false
     @Volatile private var openContainerId: Int = -1
     @Volatile private var openContainerTitle: String = ""
     @Volatile private var openContainerType: BedrockContainerType = BedrockContainerType.CONTAINER
@@ -481,6 +501,7 @@ class BedrockClientEngine(
         entities.clear()
         uniqueToRuntimeId.clear()
         nearbySeenPlayers.clear()
+        nearbyInRange.clear()
         inventory.clear()
         hotbarRawItems.clear()
         bagRawItems.clear()
@@ -498,13 +519,27 @@ class BedrockClientEngine(
         pendingTeleportAck = false
         activeForward = 0f
         activeStrafe = 0f
+        heldForward = 0f
+        heldStrafe = 0f
         activeJumping = false
+        jumpStartPending = false
+        jumpReleasePending = false
+        activeMoveLogged = false
         activeDeltaX = 0f
         activeDeltaY = 0f
         activeDeltaZ = 0f
         synchronized(authTickLock) {
             queuedWalkTicks = 0
             queuedJumpTicks = 0
+            velX = 0.0
+            velY = 0.0
+            velZ = 0.0
+            attrMoveSpeed = 0.1
+            activeHorizCollision = false
+            lastSneakSent = false
+            onGroundState = true
+            jumpGroundY = 0.0
+            jumpRequested = false
         }
         callbacks.onPlayers(emptyList())
         callbacks.onEntities(emptyList())
@@ -533,7 +568,7 @@ class BedrockClientEngine(
                     }
                 }
                 callbacks.onStateChanged(ConnectionState.AUTHENTICATING, "Signing into Xbox Live (Bedrock)...")
-                val authFile = File(context.filesDir, "bedrock_auth_${server.accountLabel.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.json")
+                val authFile = bedrockAuthFile(context, server.accountLabel)
                 val httpClient = MinecraftAuth.createHttpClient()
 
                 var authManager: BedrockAuthManager = if (!forceFreshAuth && authFile.exists()) {
@@ -696,7 +731,8 @@ class BedrockClientEngine(
                 MsaCodePrompt(
                     userCode = code.userCode,
                     verificationUri = code.directVerificationUri ?: code.verificationUri,
-                    expiresInSec = 900
+                    expiresInSec = 900,
+                    edition = ServerEdition.BEDROCK
                 )
             )
             callbacks.onStateChanged(
@@ -821,14 +857,24 @@ class BedrockClientEngine(
                 }
                 val pos = packet.playerPosition
                 val rot = packet.rotation
-                stats = stats.copy(
-                    x = pos.x.toDouble(),
-                    y = pos.y.toDouble(),
-                    z = pos.z.toDouble(),
-                    yaw = rot.y,
-                    pitch = rot.x
-                )
-                callbacks.onStats(stats)
+                val initStats: PlayerStats
+                synchronized(authTickLock) {
+                    stats = stats.copy(
+                        x = pos.x.toDouble(),
+                        y = pos.y.toDouble(),
+                        z = pos.z.toDouble(),
+                        yaw = rot.y,
+                        pitch = rot.x
+                    )
+                    jumpGroundY = pos.y.toDouble()
+                    onGroundState = true
+                    velX = 0.0
+                    velY = 0.0
+                    velZ = 0.0
+                    activeHorizCollision = false
+                    initStats = stats
+                }
+                callbacks.onStats(initStats)
 
                 sess.sendPacketImmediately(RequestChunkRadiusPacket().apply {
                     radius = 4
@@ -955,12 +1001,17 @@ class BedrockClientEngine(
                             "minecraft:player.saturation" -> {
                                 nextStats = nextStats.copy(saturation = attr.value.coerceAtLeast(0f))
                             }
+                            "minecraft:movement" -> {
+                                synchronized(authTickLock) {
+                                    attrMoveSpeed = attr.value.toDouble().coerceIn(0.02, 0.5)
+                                }
+                            }
                         }
                     }
                     if (nextStats != stats) {
                         stats = nextStats
                         callbacks.onStats(stats)
-                        if (nextStats.health < prevHp - 0.1f) {
+                        if (nextStats.health < prevHp - 0.1f && afkSettings.logInteractions) {
                             val dmg = prevHp - nextStats.health
                             val attacker = entities.values
                                 .filter { distSq(it.x, it.z, stats.x, stats.z) <= 36.0 }
@@ -1197,10 +1248,13 @@ class BedrockClientEngine(
                     val named = packet.blockPosition?.let { blockEntityNames[it] }
                     val rawTitle = named ?: openContainerType.name.lowercase().replace('_', ' ')
                         .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                    openContainerTitle = stripMinecraftCodes(rawTitle).trim().ifBlank { "Server Menu" }
+                    openContainerTitle = MinecraftCatalog.sanitizeUiText(stripMinecraftCodes(rawTitle)).ifBlank { "Server Menu" }
                     openContainerSlots.clear()
                     openContainerRawItems.clear()
-                    val titleSpans = MinecraftChatFormatter.parseLegacy(rawTitle, bedrockPalette = true)
+                    val titleSpans = MinecraftChatFormatter.parseLegacy(rawTitle, bedrockPalette = true).mapNotNull { sp ->
+                        val ct = MinecraftCatalog.sanitizeUiText(sp.text)
+                        if (ct.isEmpty()) null else sp.copy(text = ct)
+                    }
                     callbacks.onOpenContainer(
                         OpenContainer(
                             containerId = openContainerId,
@@ -1239,11 +1293,47 @@ class BedrockClientEngine(
                 return PacketSignal.HANDLED
             }
 
+            override fun handle(packet: SetEntityMotionPacket): PacketSignal {
+                if (packet.runtimeEntityId == runtimeEntityId) {
+                    val m = packet.motion ?: return PacketSignal.HANDLED
+                    synchronized(authTickLock) {
+                        velX = m.x.toDouble()
+                        velY = m.y.toDouble()
+                        velZ = m.z.toDouble()
+                        if (m.y > 0.05f) {
+                            onGroundState = false
+                        }
+                    }
+                }
+                return PacketSignal.HANDLED
+            }
+
             override fun handle(packet: CorrectPlayerMovePredictionPacket): PacketSignal {
                 val p = packet.position ?: return PacketSignal.HANDLED
-                stats = stats.copy(x = p.x.toDouble(), y = p.y.toDouble(), z = p.z.toDouble())
-                playerTick = maxOf(playerTick, packet.tick)
-                callbacks.onStats(stats)
+                val updatedStats: PlayerStats
+                val dist: Double
+                val shouldLog: Boolean
+                synchronized(authTickLock) {
+                    val dx = p.x.toDouble() - stats.x
+                    val dy = p.y.toDouble() - stats.y
+                    val dz = p.z.toDouble() - stats.z
+                    dist = sqrt(dx * dx + dy * dy + dz * dz)
+                    shouldLog = dist > 0.5 && (heldForward != 0f || heldStrafe != 0f || queuedWalkTicks > 0 || !onGroundState)
+                    stats = stats.copy(x = p.x.toDouble(), y = p.y.toDouble(), z = p.z.toDouble())
+                    updatedStats = stats
+                    val d = packet.delta
+                    velX = d?.x?.toDouble() ?: 0.0
+                    velY = d?.y?.toDouble() ?: 0.0
+                    velZ = d?.z?.toDouble() ?: 0.0
+                    onGroundState = packet.isOnGround
+                    jumpGroundY = p.y.toDouble()
+                    jumpRequested = false
+                    playerTick = maxOf(playerTick, packet.tick)
+                }
+                if (shouldLog) {
+                    log("MOVE", "Bedrock corrected position by ${String.format("%.2f", dist)}m (g=${packet.isOnGround}) -> (${p.x.toInt()}, ${p.y.toInt()}, ${p.z.toInt()})")
+                }
+                callbacks.onStats(updatedStats)
                 return PacketSignal.HANDLED
             }
 
@@ -1358,17 +1448,34 @@ class BedrockClientEngine(
                 val pos = packet.position
                 val rot = packet.rotation
                 if (packet.runtimeEntityId == runtimeEntityId) {
-                    if (packet.mode == MovePlayerPacket.Mode.TELEPORT || packet.mode == MovePlayerPacket.Mode.RESPAWN) {
-                        pendingTeleportAck = true
+                    val isTpOrRespawn = packet.mode == MovePlayerPacket.Mode.TELEPORT || packet.mode == MovePlayerPacket.Mode.RESPAWN
+                    val updatedStats: PlayerStats
+                    synchronized(authTickLock) {
+                        val dx = pos.x.toDouble() - stats.x
+                        val dy = pos.y.toDouble() - stats.y
+                        val dz = pos.z.toDouble() - stats.z
+                        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+                        if (isTpOrRespawn) {
+                            pendingTeleportAck = true
+                        }
+                        if (isTpOrRespawn || dist > 0.25) {
+                            velX = 0.0
+                            velY = 0.0
+                            velZ = 0.0
+                            onGroundState = true
+                            jumpGroundY = pos.y.toDouble()
+                            jumpRequested = false
+                        }
+                        stats = stats.copy(
+                            x = pos.x.toDouble(),
+                            y = pos.y.toDouble(),
+                            z = pos.z.toDouble(),
+                            yaw = rot.y,
+                            pitch = rot.x
+                        )
+                        updatedStats = stats
                     }
-                    stats = stats.copy(
-                        x = pos.x.toDouble(),
-                        y = pos.y.toDouble(),
-                        z = pos.z.toDouble(),
-                        yaw = rot.y,
-                        pitch = rot.x
-                    )
-                    callbacks.onStats(stats)
+                    callbacks.onStats(updatedStats)
                 } else {
                     val cur = entities[packet.runtimeEntityId]
                     if (cur != null) {
@@ -1451,13 +1558,15 @@ class BedrockClientEngine(
         if (hit != null) callbacks.onAlert("Keyword Alert: $hit", plain.take(120))
 
         val lowerAll = plain.lowercase()
-        if (lowerAll.contains("whispers") || lowerAll.contains("whisper to you") || lowerAll.contains("-> you]")) {
+        if (afkSettings.logInteractions && (lowerAll.contains("whispers") || lowerAll.contains("whisper to you") || lowerAll.contains("-> you]"))) {
             log("INTERACT", "Whisper: ${plain.take(120)}")
         }
         TPA_REQUEST_REGEX.find(plain)?.let { m ->
             val requester = m.groupValues[1].trim()
             if (requester.isNotEmpty()) {
-                log("INTERACT", "TPA request from $requester")
+                if (afkSettings.logInteractions) {
+                    log("INTERACT", "TPA request from $requester")
+                }
                 callbacks.onPendingTpa(PendingTpaPrompt(requester = requester, rawText = plain.take(140)))
             }
         }
@@ -1515,6 +1624,75 @@ class BedrockClientEngine(
 
         internal fun stripMinecraftCodes(text: String): String =
             MinecraftChatFormatter.stripCodes(text)
+
+        fun bedrockAuthFile(context: Context, accountLabel: String): File {
+            val safe = accountLabel.trim().ifBlank { "main-account" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            return File(context.filesDir, "bedrock_auth_${safe}.json")
+        }
+
+        fun clearBedrockAuthToken(context: Context, accountLabel: String) {
+            runCatching { bedrockAuthFile(context, accountLabel).delete() }
+        }
+
+        /**
+         * Standalone Xbox Live / Bedrock MSA device-code sign-in used by the dedicated Bedrock Login page.
+         * Saves directly to bedrock_auth_<tag>.json — completely isolated from Java auth-cache/<tag>.json
+         * so the same Microsoft email works cleanly for both editions.
+         */
+        fun authenticateStandalone(
+            context: Context,
+            accountLabel: String,
+            forceFresh: Boolean = false,
+            onDeviceCode: (MsaCodePrompt) -> Unit
+        ): String {
+            val authFile = bedrockAuthFile(context, accountLabel)
+            val httpClient = MinecraftAuth.createHttpClient()
+            val mcVer = Bedrock_v2259.CODEC.minecraftVersion
+
+            fun loginFresh(): BedrockAuthManager {
+                val supplier = ParamMsaAuthServiceSupplier<java.util.function.Consumer<MsaDeviceCode>> { client, cfg, cb ->
+                    DeviceCodeMsaAuthService(client, cfg, cb)
+                }
+                val consumer = java.util.function.Consumer<MsaDeviceCode> { code ->
+                    onDeviceCode(
+                        MsaCodePrompt(
+                            userCode = code.userCode,
+                            verificationUri = code.directVerificationUri ?: code.verificationUri,
+                            expiresInSec = 900,
+                            edition = ServerEdition.BEDROCK
+                        )
+                    )
+                }
+                return BedrockAuthManager.create(httpClient, mcVer).login(supplier, consumer)
+            }
+
+            var authManager: BedrockAuthManager = if (!forceFresh && authFile.exists()) {
+                try {
+                    val jsonObj = JsonParser.parseString(authFile.readText()).asJsonObject
+                    BedrockAuthManager.fromJson(httpClient, mcVer, jsonObj)
+                } catch (_: Throwable) {
+                    runCatching { authFile.delete() }
+                    loginFresh()
+                }
+            } else {
+                if (forceFresh) runCatching { authFile.delete() }
+                loginFresh()
+            }
+
+            var multiplayerToken = runCatching { authManager.minecraftMultiplayerToken.upToDate }.getOrNull()
+            var chain = runCatching { authManager.minecraftCertificateChain.upToDate }.getOrNull()
+            if (multiplayerToken == null && chain == null && !forceFresh) {
+                runCatching { authFile.delete() }
+                authManager = loginFresh()
+                multiplayerToken = runCatching { authManager.minecraftMultiplayerToken.upToDate }.getOrNull()
+                chain = runCatching { authManager.minecraftCertificateChain.upToDate }.getOrNull()
+            }
+            if (multiplayerToken == null && chain == null) {
+                throw IllegalStateException("Xbox Live sign-in did not return a Bedrock token. Make sure this Microsoft account has an Xbox profile.")
+            }
+            runCatching { authFile.writeText(BedrockAuthManager.toJson(authManager).toString()) }
+            return multiplayerToken?.displayName ?: chain?.identityDisplayName ?: accountLabel
+        }
     }
 
     private fun distSq(ax: Double, az: Double, bx: Double, bz: Double): Double {
@@ -1524,15 +1702,40 @@ class BedrockClientEngine(
     }
 
     private fun logNearbyInteractions(entList: List<RadarEntity>) {
+        if (!afkSettings.logNearbyPlayers) {
+            nearbyInRange.clear()
+            return
+        }
+        val radius = afkSettings.nearbyLogRadius.coerceIn(4, 48).toDouble()
+        val radiusSq = radius * radius
         val now = System.currentTimeMillis()
+        val currentlyClose = HashSet<Long>()
         for (ent in entList) {
             if (!ent.isPlayer) continue
-            if (distSq(ent.x, ent.z, stats.x, stats.z) <= 36.0) {
-                val last = nearbySeenPlayers[ent.id.toLong()] ?: 0L
-                if (now - last >= 60_000L) {
-                    nearbySeenPlayers[ent.id.toLong()] = now
-                    val d = kotlin.math.sqrt(distSq(ent.x, ent.z, stats.x, stats.z))
-                    log("INTERACT", "${ent.name} is nearby (${String.format("%.1f", d)}m)")
+            val dSq = distSq(ent.x, ent.z, stats.x, stats.z)
+            if (dSq <= radiusSq) {
+                val key = ent.id.toLong()
+                currentlyClose.add(key)
+                val d = kotlin.math.sqrt(dSq)
+                val entered = nearbyInRange.add(key)
+                val last = nearbySeenPlayers[key] ?: 0L
+                if (entered) {
+                    nearbySeenPlayers[key] = now
+                    log("INTERACT", "${ent.name} entered nearby (${String.format("%.1f", d)}m)")
+                } else if (now - last >= 60_000L) {
+                    nearbySeenPlayers[key] = now
+                    log("INTERACT", "${ent.name} still nearby (${String.format("%.1f", d)}m)")
+                }
+            }
+        }
+        val iter = nearbyInRange.iterator()
+        while (iter.hasNext()) {
+            val id = iter.next()
+            if (id !in currentlyClose) {
+                iter.remove()
+                val leftName = entList.firstOrNull { it.id.toLong() == id }?.name ?: entities[id]?.name
+                if (!leftName.isNullOrBlank()) {
+                    log("INTERACT", "$leftName left nearby range")
                 }
             }
         }
@@ -1542,7 +1745,7 @@ class BedrockClientEngine(
     }
 
     private fun maybeAutoEat() {
-        if (!afkSettings.autoEat || stats.food > 14 || stats.health <= 0f) return
+        if (!BuildConfig.OWNER_EDITION || !afkSettings.autoEat || stats.food > 14 || stats.health <= 0f) return
         val now = System.currentTimeMillis()
         if (now - lastAutoEatMs < 6_000L) return
         val foodSlot = (36..44).firstOrNull { slotIdx ->
@@ -1903,26 +2106,54 @@ class BedrockClientEngine(
         sneaking = enabled
     }
 
+    fun setMovementInput(forward: Float, strafe: Float) {
+        val sess = session ?: return
+        if (!sess.isConnected) return
+        if (runtimeEntityId == 0L && (forward != 0f || strafe != 0f)) {
+            val now = System.currentTimeMillis()
+            if (now - lastUnloadedMoveWarnMs > 2_000L) {
+                lastUnloadedMoveWarnMs = now
+                log("MOVE", "Waiting for Bedrock spawn before walking...")
+            }
+            return
+        }
+        synchronized(authTickLock) {
+            heldForward = forward
+            heldStrafe = strafe
+            if (forward != 0f || strafe != 0f) {
+                activeForward = forward
+                activeStrafe = strafe
+            } else if (queuedWalkTicks <= 0 && queuedJumpTicks <= 0) {
+                activeForward = 0f
+                activeStrafe = 0f
+                activeMoveLogged = false
+            }
+        }
+    }
+
     fun moveStep(forward: Float, strafe: Float, jump: Boolean = false) {
         val sess = session ?: return
-        if (!sess.isConnected || runtimeEntityId == 0L) return
+        if (!sess.isConnected) return
+        if (runtimeEntityId == 0L) {
+            val now = System.currentTimeMillis()
+            if (now - lastUnloadedMoveWarnMs > 2_000L) {
+                lastUnloadedMoveWarnMs = now
+                log("MOVE", "Waiting for Bedrock spawn before moving...")
+            }
+            return
+        }
         synchronized(authTickLock) {
             if (jump) {
-                queuedWalkTicks = 0
-                queuedJumpBaseY = stats.y
-                queuedJumpVy = 0.42
-                queuedJumpTicks = 10
-                activeForward = forward
-                activeStrafe = strafe
-                activeJumping = true
+                jumpRequested = true
+                jumpGroundY = stats.y
+                if (forward != 0f || strafe != 0f) {
+                    activeForward = forward
+                    activeStrafe = strafe
+                }
+                log("MOVE", "Jump (Bedrock)")
             } else if (forward != 0f || strafe != 0f) {
-                val step = if (sneaking) 0.065 else 0.215
-                val rad = Math.toRadians(stats.yaw.toDouble())
-                queuedWalkDx = (-sin(rad) * forward - cos(rad) * strafe) * step
-                queuedWalkDz = (cos(rad) * forward - sin(rad) * strafe) * step
                 activeForward = forward
                 activeStrafe = strafe
-                activeJumping = false
                 queuedWalkTicks = 5
             }
         }
@@ -1945,7 +2176,10 @@ class BedrockClientEngine(
         val camX = (-sin(yawRad) * cos(pitchRad)).toFloat()
         val camY = (-sin(pitchRad)).toFloat()
         val camZ = (cos(yawRad) * cos(pitchRad)).toFloat()
-        val moveVec = Vector2f.from(-activeStrafe, activeForward)
+        // GeyserMC InputCache: analogMoveVector.x > 0 is LEFT, < 0 is RIGHT (opposite of UI activeStrafe)
+        val bedrockStrafe = -activeStrafe
+        val moveVec = Vector2f.from(bedrockStrafe, activeForward)
+        val deltaYOut = if (onGroundState) -0.0784000015258789f else activeDeltaY
 
         val pkt = PlayerAuthInputPacket().apply {
             rotation = Vector3f.from(stats.pitch, stats.yaw, stats.yaw)
@@ -1956,7 +2190,7 @@ class BedrockClientEngine(
             inputInteractionModel = InputInteractionModel.TOUCH
             interactRotation = Vector2f.from(stats.pitch, stats.yaw)
             tick = ++playerTick
-            delta = Vector3f.from(activeDeltaX, activeDeltaY, activeDeltaZ)
+            delta = Vector3f.from(activeDeltaX, deltaYOut, activeDeltaZ)
             analogMoveVector = moveVec
             cameraOrientation = Vector3f.from(camX, camY, camZ)
             rawMoveVector = moveVec
@@ -1964,11 +2198,34 @@ class BedrockClientEngine(
             if (activeForward < 0f) inputData.add(PlayerAuthInputData.DOWN)
             if (activeStrafe < 0f) inputData.add(PlayerAuthInputData.LEFT)
             if (activeStrafe > 0f) inputData.add(PlayerAuthInputData.RIGHT)
+            if (onGroundState) {
+                inputData.add(PlayerAuthInputData.VERTICAL_COLLISION)
+            }
+            if (activeHorizCollision) {
+                inputData.add(PlayerAuthInputData.HORIZONTAL_COLLISION)
+            }
             if (activeJumping) {
                 inputData.add(PlayerAuthInputData.JUMPING)
                 inputData.add(PlayerAuthInputData.JUMP_DOWN)
-                inputData.add(PlayerAuthInputData.START_JUMPING)
                 inputData.add(PlayerAuthInputData.JUMP_CURRENT_RAW)
+                if (jumpStartPending) {
+                    jumpStartPending = false
+                    inputData.add(PlayerAuthInputData.START_JUMPING)
+                    inputData.add(PlayerAuthInputData.JUMP_PRESSED_RAW)
+                }
+            } else if (jumpReleasePending) {
+                jumpReleasePending = false
+                inputData.add(PlayerAuthInputData.JUMP_RELEASED_RAW)
+            }
+            if (sneaking != lastSneakSent) {
+                if (sneaking) {
+                    inputData.add(PlayerAuthInputData.START_SNEAKING)
+                    inputData.add(PlayerAuthInputData.SNEAK_PRESSED_RAW)
+                } else {
+                    inputData.add(PlayerAuthInputData.STOP_SNEAKING)
+                    inputData.add(PlayerAuthInputData.SNEAK_RELEASED_RAW)
+                }
+                lastSneakSent = sneaking
             }
             if (sneaking) {
                 inputData.add(PlayerAuthInputData.SNEAKING)
@@ -2289,6 +2546,27 @@ class BedrockClientEngine(
         return arr[((wx and 15) shl 8) or ((wz and 15) shl 4) or (wy and 15)]
     }
 
+    private fun isBodyBlockedBedrock(targetX: Double, feetY: Int, targetZ: Double, curX: Double, curZ: Double): Boolean {
+        val curMinBx = floor(curX - 0.299).toInt()
+        val curMaxBx = floor(curX + 0.299).toInt()
+        val curMinBz = floor(curZ - 0.299).toInt()
+        val curMaxBz = floor(curZ + 0.299).toInt()
+        val offsets = arrayOf(-0.299 to -0.299, -0.299 to 0.299, 0.299 to -0.299, 0.299 to 0.299)
+        for (by in feetY..(feetY + 1)) {
+            for ((ox, oz) in offsets) {
+                val bx = floor(targetX + ox).toInt()
+                val bz = floor(targetZ + oz).toInt()
+                if (bx in curMinBx..curMaxBx && bz in curMinBz..curMaxBz) continue
+                val bid = getBlockAt(bx, by, bz) ?: continue
+                if (bid in airRuntimeIds) continue
+                val nm = blockNames[bid]?.lowercase().orEmpty()
+                if (nm.contains("water") || nm.contains("grass") || nm.contains("flower") || nm.contains("torch") || nm.contains("air")) continue
+                return true
+            }
+        }
+        return false
+    }
+
     private fun emitMinimap() {
         if (subChunks.isEmpty()) return
         val px = floor(stats.x).toInt()
@@ -2401,20 +2679,34 @@ class BedrockClientEngine(
         if (ident == "minecraft:air") return null
         val display = runCatching { item.tag?.getCompound("display") }.getOrNull()
         val customNameRaw = runCatching { display?.getString("Name")?.takeIf { it.isNotBlank() } }.getOrNull()
-        val lore = runCatching {
-            display?.getList("Lore", NbtType.STRING)
-                ?.map { stripMinecraftCodes(it).trim() }
-                ?.filter { it.isNotEmpty() }
-                .orEmpty()
+        val rawLoreList = runCatching {
+            display?.getList("Lore", NbtType.STRING).orEmpty()
         }.getOrDefault(emptyList())
+        val lore = mutableListOf<String>()
+        val loreSpans = mutableListOf<List<ChatSpan>>()
+        for (rawLine in rawLoreList) {
+            val cleanLine = MinecraftCatalog.sanitizeUiText(stripMinecraftCodes(rawLine))
+            if (cleanLine.isNotEmpty()) {
+                lore.add(cleanLine)
+                loreSpans.add(
+                    MinecraftChatFormatter.parseLegacy(rawLine, bedrockPalette = true).mapNotNull { sp ->
+                        val ct = MinecraftCatalog.sanitizeUiText(sp.text)
+                        if (ct.isEmpty()) null else sp.copy(text = ct)
+                    }
+                )
+            }
+        }
         val enchanted = runCatching {
             item.tag?.containsKey("ench", NbtType.LIST) == true
         }.getOrDefault(false)
         val displaySpans = if (!customNameRaw.isNullOrBlank()) {
-            MinecraftChatFormatter.parseLegacy(customNameRaw, bedrockPalette = true)
+            MinecraftChatFormatter.parseLegacy(customNameRaw, bedrockPalette = true).mapNotNull { sp ->
+                val ct = MinecraftCatalog.sanitizeUiText(sp.text)
+                if (ct.isEmpty()) null else sp.copy(text = ct)
+            }
         } else emptyList()
         val prettyName = when {
-            !customNameRaw.isNullOrBlank() -> stripMinecraftCodes(customNameRaw).trim()
+            !customNameRaw.isNullOrBlank() -> MinecraftCatalog.sanitizeUiText(stripMinecraftCodes(customNameRaw)).ifBlank { "Item" }
             ident.isNotBlank() && !ident.startsWith("minecraft:item_") -> {
                 ident.removePrefix("minecraft:").split('_').joinToString(" ") { w ->
                     w.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -2429,8 +2721,10 @@ class BedrockClientEngine(
             itemId = item.definition?.runtimeId ?: 0,
             count = item.count,
             name = prettyName,
+            material = ident.removePrefix("minecraft:"),
             displaySpans = displaySpans,
             lore = lore,
+            loreSpans = loreSpans,
             enchanted = enchanted,
             damage = dmg,
             maxDamage = maxDmg
@@ -2461,55 +2755,138 @@ class BedrockClientEngine(
             }
         }
         authInputJob = scope.launch {
-            var nextTickAt = System.currentTimeMillis() + 50L
+            val tickNs = 50_000_000L
+            var nextTickNs = System.nanoTime() + tickNs
             while (isActive) {
-                val now = System.currentTimeMillis()
-                val sleepMs = nextTickAt - now
+                val nowNs = System.nanoTime()
+                val sleepMs = (nextTickNs - nowNs) / 1_000_000L
                 if (sleepMs > 0L) {
                     delay(sleepMs)
                 }
-                val after = System.currentTimeMillis()
-                nextTickAt = if (after - nextTickAt > 250L) after + 50L else nextTickAt + 50L
+                val afterNs = System.nanoTime()
+                nextTickNs = if (afterNs - nextTickNs > 100_000_000L) afterNs + tickNs else nextTickNs + tickNs
                 val s = session
                 if (s?.isConnected == true && runtimeEntityId != 0L) {
                     var updatedStats: PlayerStats? = null
                     runCatching {
                         synchronized(authTickLock) {
-                            if (queuedJumpTicks > 0) {
-                                val prevY = stats.y
-                                var curY = prevY + queuedJumpVy
-                                queuedJumpVy = (queuedJumpVy - 0.08) * 0.98
-                                queuedJumpTicks--
-                                if (curY <= queuedJumpBaseY || queuedJumpTicks <= 0) {
-                                    curY = queuedJumpBaseY
-                                    queuedJumpTicks = 0
+                            if (abs(velX) < 0.003) velX = 0.0
+                            if (abs(velY) < 0.003) velY = 0.0
+                            if (abs(velZ) < 0.003) velZ = 0.0
+
+                            val holdingMove = heldForward != 0f || heldStrafe != 0f
+                            val f = if (holdingMove) heldForward else if (queuedWalkTicks > 0) activeForward else 0f
+                            val st = if (holdingMove) heldStrafe else if (queuedWalkTicks > 0) activeStrafe else 0f
+                            val wasOnGround = onGroundState
+
+                            val jumpNow = jumpRequested && onGroundState
+                            if (jumpNow) {
+                                velY = 0.42
+                                jumpGroundY = stats.y
+                                onGroundState = false
+                                jumpRequested = false
+                                activeJumping = true
+                                jumpStartPending = true
+                            } else if (jumpRequested && !onGroundState) {
+                                jumpRequested = false
+                            }
+
+                            // Exact ModernInputTransformer math for GeyserMC/Java parity
+                            val rawFwd = (if (f > 0f) 1f else 0f) - (if (f < 0f) 1f else 0f)
+                            val rawLeft = (if (st < 0f) 1f else 0f) - (if (st > 0f) 1f else 0f)
+                            var fwdImp = 0.0
+                            var leftImp = 0.0
+                            if (rawFwd != 0f || rawLeft != 0f) {
+                                val rawLen = hypot(rawLeft, rawFwd)
+                                var ix = (rawLeft / rawLen) * 0.98f
+                                var iz = (rawFwd / rawLen) * 0.98f
+                                if (sneaking) {
+                                    ix *= 0.3f
+                                    iz *= 0.3f
                                 }
-                                activeDeltaX = 0f
-                                activeDeltaY = (curY - prevY).toFloat()
-                                activeDeltaZ = 0f
-                                stats = stats.copy(y = curY)
-                                updatedStats = stats
-                                sendAuthInputTick(s)
-                                if (queuedJumpTicks == 0) {
-                                    activeForward = 0f; activeStrafe = 0f; activeJumping = false
-                                    activeDeltaX = 0f; activeDeltaY = 0f; activeDeltaZ = 0f
+                                val sqLen = hypot(ix, iz)
+                                if (sqLen > 0f) {
+                                    val mx = ix / sqLen
+                                    val mz = iz / sqLen
+                                    val ax = abs(mx)
+                                    val az = abs(mz)
+                                    val add = if (az > ax) ax / az else az / ax
+                                    val clamped = minOf(sqLen * sqrt(1f + add * add), 1f)
+                                    leftImp = (mx * clamped).toDouble()
+                                    fwdImp = (mz * clamped).toDouble()
                                 }
-                            } else if (queuedWalkTicks > 0) {
-                                activeDeltaX = queuedWalkDx.toFloat()
-                                activeDeltaY = 0f
-                                activeDeltaZ = queuedWalkDz.toFloat()
-                                stats = stats.copy(x = stats.x + queuedWalkDx, z = stats.z + queuedWalkDz)
+                            }
+
+                            val moveSpeed = if (wasOnGround) attrMoveSpeed * (0.21600002f / (0.6f * 0.6f * 0.6f)).toDouble() else 0.02
+                            val rad = Math.toRadians(stats.yaw.toDouble()).toFloat()
+                            val sinY = sin(rad).toDouble()
+                            val cosY = cos(rad).toDouble()
+                            velX += (leftImp * cosY - fwdImp * sinY) * moveSpeed
+                            velZ += (fwdImp * cosY + leftImp * sinY) * moveSpeed
+
+                            val prevX = stats.x
+                            val prevY = stats.y
+                            val prevZ = stats.z
+                            val feetY = floor(prevY - 1.62).toInt()
+                            var hColl = false
+                            val targetX = prevX + velX
+                            val nextX = if (velX != 0.0 && isBodyBlockedBedrock(targetX, feetY, prevZ, prevX, prevZ)) {
+                                velX = 0.0
+                                hColl = true
+                                prevX
+                            } else targetX
+
+                            val targetZ = prevZ + velZ
+                            val nextZ = if (velZ != 0.0 && isBodyBlockedBedrock(nextX, feetY, targetZ, nextX, prevZ)) {
+                                velZ = 0.0
+                                hColl = true
+                                prevZ
+                            } else targetZ
+                            activeHorizCollision = hColl
+
+                            var nextY = prevY
+                            if (!onGroundState) {
+                                val candY = prevY + velY
+                                if (velY < 0.0 && candY <= jumpGroundY) {
+                                    nextY = jumpGroundY
+                                    velY = 0.0
+                                    onGroundState = true
+                                    activeJumping = false
+                                    jumpReleasePending = true
+                                } else {
+                                    nextY = candY
+                                    velY = (velY - 0.08) * 0.98
+                                }
+                            }
+
+                            activeForward = f
+                            activeStrafe = st
+                            activeDeltaX = (nextX - prevX).toFloat()
+                            activeDeltaY = if (onGroundState) -0.0784000015258789f else (nextY - prevY).toFloat()
+                            activeDeltaZ = (nextZ - prevZ).toFloat()
+
+                            if ((f != 0f || st != 0f) && !activeMoveLogged) {
+                                activeMoveLogged = true
+                                log("MOVE", "Walking Bedrock (fwd=$f, strafe=$st) from (${prevX.toInt()}, ${prevY.toInt()}, ${prevZ.toInt()})")
+                            }
+
+                            if (nextX != prevX || nextY != prevY || nextZ != prevZ) {
+                                stats = stats.copy(x = nextX, y = nextY, z = nextZ)
                                 updatedStats = stats
+                            }
+                            sendAuthInputTick(s)
+
+                            val drag = if (wasOnGround) 0.546 else 0.91
+                            velX *= drag
+                            velZ *= drag
+                            if (abs(velX) < 0.003) velX = 0.0
+                            if (abs(velZ) < 0.003) velZ = 0.0
+
+                            if (!holdingMove && queuedWalkTicks > 0) {
                                 queuedWalkTicks--
-                                sendAuthInputTick(s)
-                                if (queuedWalkTicks <= 0) {
-                                    queuedWalkTicks = 0
-                                    activeForward = 0f; activeStrafe = 0f
-                                    activeDeltaX = 0f; activeDeltaY = 0f; activeDeltaZ = 0f
-                                }
-                            } else {
-                                activeDeltaX = 0f; activeDeltaY = 0f; activeDeltaZ = 0f
-                                sendAuthInputTick(s)
+                            }
+                            if (f == 0f && st == 0f && velX == 0.0 && velZ == 0.0) {
+                                activeMoveLogged = false
                             }
                         }
                     }

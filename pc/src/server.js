@@ -22,10 +22,105 @@ const BEDROCK_AUTH_CACHE_DIR = path.join(AUTH_CACHE_DIR, 'bedrock');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const OWNER_EDITION = process.env.VELT_OWNER_EDITION === '1' || fs.existsSync(path.join(ROOT_DIR, '.owner_edition'));
+const LICENSE_SERVER_URL = (process.env.LICENSE_SERVER_URL || 'https://veltafk-license.onrender.com').trim().replace(/\/$/, '');
+const DEVICE_ID_PATH = path.join(DATA_DIR, 'device-id.txt');
+const LICENSE_PATH = path.join(DATA_DIR, 'license.json');
+const PC_APP_VERSION = '2.0.4';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(AUTH_CACHE_DIR, { recursive: true });
 fs.mkdirSync(BEDROCK_AUTH_CACHE_DIR, { recursive: true });
+
+function getOrCreateDeviceId() {
+  try {
+    if (fs.existsSync(DEVICE_ID_PATH)) {
+      const existing = fs.readFileSync(DEVICE_ID_PATH, 'utf8').trim();
+      if (existing.length >= 8) return existing;
+    }
+  } catch {}
+  const id = 'pc-' + crypto.randomBytes(12).toString('hex');
+  try { fs.writeFileSync(DEVICE_ID_PATH, id, 'utf8'); } catch {}
+  return id;
+}
+
+const PC_DEVICE_ID = getOrCreateDeviceId();
+
+function loadLicenseState() {
+  if (OWNER_EDITION) {
+    return { licensed: true, key: 'OWNER-EDITION', lifetime: true, adFree: true, expiresAt: null, message: 'Owner Edition — Keyless' };
+  }
+  try {
+    if (fs.existsSync(LICENSE_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(LICENSE_PATH, 'utf8'));
+      if (raw && raw.key) {
+        return {
+          licensed: Boolean(raw.licensed),
+          key: String(raw.key).trim().toUpperCase(),
+          lifetime: Boolean(raw.lifetime),
+          adFree: raw.adFree !== false,
+          expiresAt: raw.expiresAt || null,
+          durationLabel: raw.durationLabel || '',
+          message: raw.message || ''
+        };
+      }
+    }
+  } catch {}
+  return { licensed: false, key: '', lifetime: false, adFree: false, expiresAt: null, message: 'Enter your VeltLauncher license key to unlock.' };
+}
+
+let licenseState = loadLicenseState();
+
+function saveLicenseState() {
+  if (OWNER_EDITION) return;
+  try { fs.writeFileSync(LICENSE_PATH, JSON.stringify(licenseState, null, 2), 'utf8'); } catch {}
+}
+
+async function callLicenseServer(endpoint, payload) {
+  const res = await fetch(`${LICENSE_SERVER_URL}${endpoint}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12000)
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok && data.valid === true, status: res.status, data };
+}
+
+async function verifyLicenseHeartbeat() {
+  if (OWNER_EDITION || !licenseState.key) return;
+  try {
+    const active = getActiveSession();
+    const { ok, data } = await callLicenseServer('/api/heartbeat', {
+      key: licenseState.key,
+      deviceId: PC_DEVICE_ID,
+      mcUsername: active?.status?.username || '',
+      serverHost: active?.server?.host || '',
+      connectionState: active?.status?.state || 'IDLE'
+    });
+    if (ok) {
+      licenseState = {
+        ...licenseState,
+        licensed: true,
+        lifetime: Boolean(data.lifetime),
+        adFree: data.adFree !== false,
+        expiresAt: data.expiresAt || null,
+        durationLabel: data.durationLabel || licenseState.durationLabel || '',
+        message: 'Active'
+      };
+      saveLicenseState();
+      io.emit('licenseUpdated', licenseState);
+    } else if (data?.reason) {
+      licenseState = { ...licenseState, licensed: false, message: data.reason };
+      saveLicenseState();
+      io.emit('licenseUpdated', licenseState);
+    }
+  } catch {
+    // Keep cached state on transient offline hiccup
+  }
+}
+if (!OWNER_EDITION) {
+  setInterval(verifyLicenseHeartbeat, 45_000);
+}
 
 const DEFAULT_CONFIG = {
   accounts: [],
@@ -220,6 +315,48 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/config', (_req, res) => {
   res.json(appConfig);
+});
+
+app.use(express.json());
+app.get('/api/license/status', (_req, res) => {
+  res.json({ ownerEdition: OWNER_EDITION, license: licenseState });
+});
+app.post('/api/license/activate', async (req, res) => {
+  if (OWNER_EDITION) return res.json({ ok: true, license: licenseState });
+  const key = String(req.body?.key || '').trim().toUpperCase();
+  if (!key) return res.status(400).json({ ok: false, error: 'Enter your license key.' });
+  try {
+    const { ok, data } = await callLicenseServer('/api/activate', {
+      key,
+      deviceId: PC_DEVICE_ID,
+      platform: 'pc',
+      appVersion: PC_APP_VERSION
+    });
+    if (!ok) {
+      return res.status(403).json({ ok: false, error: data?.reason || 'Invalid or maxed-out license key.' });
+    }
+    licenseState = {
+      licensed: true,
+      key: data.key || key,
+      lifetime: Boolean(data.lifetime),
+      adFree: data.adFree !== false,
+      expiresAt: data.expiresAt || null,
+      durationLabel: data.durationLabel || '',
+      message: 'Verified'
+    };
+    saveLicenseState();
+    io.emit('licenseUpdated', licenseState);
+    return res.json({ ok: true, license: licenseState });
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: `License server unreachable: ${err.message}` });
+  }
+});
+app.post('/api/license/clear', (_req, res) => {
+  if (OWNER_EDITION) return res.json({ ok: true, license: licenseState });
+  licenseState = { licensed: false, key: '', lifetime: false, adFree: false, expiresAt: null, message: 'Enter your VeltLauncher license key to unlock.' };
+  saveLicenseState();
+  io.emit('licenseUpdated', licenseState);
+  res.json({ ok: true, license: licenseState });
 });
 
 const server = http.createServer(app);
@@ -484,6 +621,8 @@ io.on('connection', (socket) => {
   const active = getActiveSession();
   socket.emit('bootstrap', {
     ownerEdition: OWNER_EDITION,
+    version: PC_APP_VERSION,
+    license: licenseState,
     config: appConfig,
     activeSessionId,
     sessions: serializeSessionsSummary(),
@@ -574,7 +713,7 @@ io.on('connection', (socket) => {
       next.reconnectDelaySec = Math.max(3, Math.min(120, Math.round(Number(patch.reconnectDelaySec) || 10)));
     }
     if (typeof patch.antiAfk === 'boolean') next.antiAfk = patch.antiAfk;
-    if (typeof patch.autoEat === 'boolean') next.autoEat = patch.autoEat;
+    if (OWNER_EDITION && typeof patch.autoEat === 'boolean') next.autoEat = patch.autoEat;
     if (OWNER_EDITION && typeof patch.autoWelcome === 'boolean') next.autoWelcome = patch.autoWelcome;
     if (typeof patch.lowHpDisconnect === 'boolean') next.lowHpDisconnect = patch.lowHpDisconnect;
     if (patch.lowHpThreshold !== undefined) {
@@ -600,6 +739,9 @@ io.on('connection', (socket) => {
   // Simultaneous Session Lifecycle
   socket.on('connectServer', (payload, cb) => {
     try {
+      if (!OWNER_EDITION && !licenseState.licensed) {
+        throw new Error('Activate a valid VeltLauncher license key first.');
+      }
       let target = payload;
       if (typeof payload === 'string') {
         target = appConfig.servers.find((s) => s.id === payload);

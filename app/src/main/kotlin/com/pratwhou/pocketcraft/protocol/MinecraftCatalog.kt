@@ -1,18 +1,67 @@
 package com.pratwhou.pocketcraft.protocol
 
+import android.content.Context
 import kotlin.math.abs
 
 /**
- * Lightweight Minecraft 1.21+ item name, block-state map color, Bedrock block color,
- * and procedural vector icon classification lookup. Zero raster assets — keeps APK tiny.
+ * Full Minecraft 1.21.11 item registry (1,505 exact protocol IDs), block-state map colors,
+ * Bedrock block colors, and fallback procedural icon classification.
  */
 object MinecraftCatalog {
+
+    @Volatile
+    private var javaItemNames: Array<String> = emptyArray()
+
+    fun init(context: Context) {
+        if (javaItemNames.isNotEmpty()) return
+        synchronized(this) {
+            if (javaItemNames.isNotEmpty()) return
+            runCatching {
+                context.applicationContext.assets.open("java_items_1_21_11.txt").bufferedReader().use { reader ->
+                    javaItemNames = reader.readLines().map { it.trim() }.toTypedArray()
+                }
+            }
+        }
+    }
+
+    /**
+     * Exact Minecraft 1.21.11 protocol ID -> snake_case material ID (e.g. 936 -> "diamond_sword").
+     */
+    fun resolveMaterialId(itemId: Int): String {
+        val fromAsset = javaItemNames.getOrNull(itemId)
+        if (!fromAsset.isNullOrBlank() && fromAsset != "air") return fromAsset
+        val fallback = COMMON_ITEMS[itemId] ?: return ""
+        return fallback.trim().lowercase().replace("&", "and").replace(Regex("\\s+"), "_")
+    }
 
     enum class ItemVisualKind {
         SWORD, PICKAXE, AXE, SHOVEL, HOE, BOW,
         HELMET, CHESTPLATE, LEGGINGS, BOOTS,
         SHIELD, TOTEM, APPLE, FOOD, POTION, PEARL,
-        INGOT, GEM, BOOK, CHEST, TORCH, BUCKET, COMPASS, BLOCK, GENERIC
+        INGOT, GEM, BOOK, CHEST, TORCH, BUCKET, COMPASS,
+        GLASS_PANE, BARRIER, ARROW, BLOCK, GENERIC
+    }
+
+    private val PUA_GLYPH_REGEX = Regex("[\\uE000-\\uF8FF]|[\\uDB80-\\uDBBF][\\uDC00-\\uDFFF]|[\\uDBC0-\\uDBFF][\\uDC00-\\uDFFF]")
+
+    /**
+     * Strips Unicode Private Use Area characters injected by ItemsAdder / Oraxen / custom resource-pack
+     * server GUIs so Android never renders broken glyph boxes or weird spacing inside /shop titles or lore.
+     */
+    fun sanitizeUiText(raw: String): String =
+        PUA_GLYPH_REGEX.replace(raw, "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+
+    fun isFillerSlot(slot: com.pratwhou.pocketcraft.model.InventorySlot): Boolean {
+        val mat = slot.material.lowercase()
+        val nm = sanitizeUiText(MinecraftChatFormatter.stripCodes(slot.name)).lowercase()
+        val isPane = mat.contains("glass_pane") || nm.contains("glass pane")
+        // Only treat unnamed/whitespace/punctuation border panes as non-clickable filler;
+        // named green/red/lime action panes (e.g. "Confirm", "Cancel", "Buy 64") remain clickable!
+        val blankLike = nm.isEmpty() || nm == "-" || nm == "." || nm == "_" || nm == " " ||
+            nm == "filler" || nm == "border" || nm == "separator"
+        return isPane && blankLike
     }
 
     data class ItemVisualSpec(
@@ -272,39 +321,46 @@ object MinecraftCatalog {
      * Classifies any Java or Bedrock item name (including custom-named items) into
      * a crisp procedural pixel-art icon category + authentic material palette.
      */
-    fun classifyItem(rawName: String): ItemVisualSpec {
-        val n = MinecraftChatFormatter.stripCodes(rawName).lowercase()
+    fun classifyItem(rawName: String, rawMaterial: String = ""): ItemVisualSpec {
+        val nameClean = sanitizeUiText(MinecraftChatFormatter.stripCodes(rawName)).lowercase()
+        val matClean = rawMaterial.lowercase().removePrefix("minecraft:").replace('_', ' ')
+        val n = if (matClean.isNotBlank() && !matClean.startsWith("item #")) "$matClean $nameClean" else nameClean
         val (primary, secondary) = materialPalette(n)
         val kind = when {
+            n.contains("barrier") -> ItemVisualKind.BARRIER
+            n.contains("glass pane") || n.contains("stained glass pane") || matClean.contains("glass pane") -> ItemVisualKind.GLASS_PANE
+            n.contains("arrow") && !n.contains("spectral") -> ItemVisualKind.ARROW
+            n.contains("spectral arrow") -> ItemVisualKind.ARROW
             n.contains("sword") || n.contains("blade") || n.contains("katana") || n.contains("dagger") -> ItemVisualKind.SWORD
             n.contains("pickaxe") || n.contains("pick") -> ItemVisualKind.PICKAXE
             n.contains("axe") && !n.contains("pickaxe") -> ItemVisualKind.AXE
             n.contains("shovel") || n.contains("spade") -> ItemVisualKind.SHOVEL
             n.contains("hoe") -> ItemVisualKind.HOE
             n.contains("bow") -> ItemVisualKind.BOW
-            n.contains("helmet") || n.contains("cap") -> ItemVisualKind.HELMET
+            n.contains("helmet") || n.contains("cap") || n.contains("skull") || n.contains("head") -> ItemVisualKind.HELMET
             n.contains("chestplate") || n.contains("tunic") || n.contains("elytra") -> ItemVisualKind.CHESTPLATE
             n.contains("leggings") || n.contains("pants") -> ItemVisualKind.LEGGINGS
             n.contains("boots") -> ItemVisualKind.BOOTS
             n.contains("shield") -> ItemVisualKind.SHIELD
             n.contains("totem") -> ItemVisualKind.TOTEM
             n.contains("apple") -> ItemVisualKind.APPLE
-            n.contains("bread") || n.contains("beef") || n.contains("steak") || n.contains("pork") ||
+            n.contains("bread") || n.contains("wheat") || n.contains("beef") || n.contains("steak") || n.contains("pork") ||
                 n.contains("chicken") || n.contains("mutton") || n.contains("salmon") || n.contains("cod") ||
                 n.contains("carrot") || n.contains("potato") || n.contains("cookie") || n.contains("cake") ||
                 n.contains("pie") || n.contains("berry") || n.contains("stew") || n.contains("soup") ||
-                n.contains("chorus") -> ItemVisualKind.FOOD
+                n.contains("chorus") || n.contains("melon") -> ItemVisualKind.FOOD
             n.contains("potion") || n.contains("bottle") -> ItemVisualKind.POTION
-            n.contains("ender pearl") || n.contains("pearl") || n.contains("ender eye") || n.contains("eye of ender") -> ItemVisualKind.PEARL
+            n.contains("ender pearl") || n.contains("pearl") || n.contains("ender eye") || n.contains("eye of ender") || n.contains("egg") -> ItemVisualKind.PEARL
             n.contains("ingot") || n.contains("scrap") || n.contains("brick") || n.contains("nugget") -> ItemVisualKind.INGOT
             n.contains("diamond") || n.contains("emerald") || n.contains("lapis") || n.contains("quartz") ||
-                n.contains("amethyst") || n.contains("coal") || n.contains("redstone") || n.contains("shard") -> ItemVisualKind.GEM
-            n.contains("book") || n.contains("paper") || n.contains("map") || n.contains("scroll") -> ItemVisualKind.BOOK
-            n.contains("chest") || n.contains("shulker") || n.contains("barrel") || n.contains("crate") -> ItemVisualKind.CHEST
+                n.contains("amethyst") || n.contains("coal") || n.contains("redstone") || n.contains("shard") ||
+                n.contains("dye") || n.contains("nether star") -> ItemVisualKind.GEM
+            n.contains("book") || n.contains("paper") || n.contains("map") || n.contains("scroll") || n.contains("sign") || n.contains("banner") -> ItemVisualKind.BOOK
+            n.contains("chest") || n.contains("shulker") || n.contains("barrel") || n.contains("crate") || n.contains("spawner") || n.contains("hopper") || n.contains("anvil") -> ItemVisualKind.CHEST
             n.contains("torch") || n.contains("lantern") || n.contains("rod") || n.contains("candle") -> ItemVisualKind.TORCH
             n.contains("bucket") -> ItemVisualKind.BUCKET
             n.contains("compass") || n.contains("clock") || n.contains("star") || n.contains("beacon") -> ItemVisualKind.COMPASS
-            n.contains("lime") || n.contains("green") || n.contains("red") || n.contains("barrier") ||
+            n.contains("lime") || n.contains("green") || n.contains("red") ||
                 n.contains("stone") || n.contains("dirt") || n.contains("grass") || n.contains("sand") ||
                 n.contains("plank") || n.contains("log") || n.contains("wood") || n.contains("glass") ||
                 n.contains("wool") || n.contains("concrete") || n.contains("terracotta") || n.contains("obsidian") ||
@@ -383,11 +439,17 @@ object MinecraftCatalog {
     }
 
     /**
-     * Returns a clean human-readable item name for Minecraft 1.21 item IDs,
+     * Returns a clean human-readable item name for Minecraft 1.21.11 item IDs,
      * preferring custom/renamed component names when present.
      */
     fun resolveItemName(itemId: Int, customName: String?): String {
         if (!customName.isNullOrBlank()) return customName.trim()
+        val mat = resolveMaterialId(itemId)
+        if (mat.isNotBlank()) {
+            return mat.split('_').joinToString(" ") { w ->
+                w.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+        }
         return COMMON_ITEMS[itemId] ?: "Item #$itemId"
     }
 

@@ -12,6 +12,31 @@ const DB_FILE = path.join(DATA_DIR, 'licenses.json');
 const DEFAULT_MAX_DEVICES = 2;
 const ACTIVE_WINDOW_MS = 120_000;
 const MAX_AUDIT_ENTRIES = 100;
+const BOT_INTERNAL_URL = (process.env.BOT_KEEPALIVE_URL || 'https://veltclient-bot.onrender.com').trim().replace(/\/$/, '');
+
+async function deliverKeyViaDiscordBot(payload) {
+  if (!BOT_INTERNAL_URL) {
+    return { ok: false, error: 'Discord bot URL is not configured (BOT_KEEPALIVE_URL).' };
+  }
+  try {
+    const res = await fetch(`${BOT_INTERNAL_URL}/internal/deliver-key`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Secret': ADMIN_SECRET
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || `Bot responded with HTTP ${res.status}`, status: res.status };
+    }
+    return { ok: true, ...data };
+  } catch (err) {
+    return { ok: false, error: `Could not reach Discord bot: ${err?.message || 'timeout'}` };
+  }
+}
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -318,7 +343,7 @@ app.get('/api/admin/keys', requireAdmin, (_req, res) => {
   res.json({ stats, keys: list, auditLog: (db.auditLog || []).slice(0, 60) });
 });
 
-app.post('/api/admin/keys', requireAdmin, (req, res) => {
+app.post('/api/admin/keys', requireAdmin, async (req, res) => {
   const note = String(req.body?.note || '').trim();
   const unit = String(req.body?.unit || 'days').trim();
   const amount = Math.max(1, Number(req.body?.amount || 1));
@@ -326,6 +351,9 @@ app.post('/api/admin/keys', requireAdmin, (req, res) => {
   const adFree = req.body?.adFree !== false;
   const priceUsd = roundUsd(req.body?.priceUsd || 0);
   const planName = String(req.body?.planName || '').trim().slice(0, 48);
+  const discordTarget = String(req.body?.discordTarget || '').trim().slice(0, 80);
+  const sendDm = Boolean(discordTarget) && req.body?.sendDm !== false;
+  const assignCustomerRole = req.body?.assignCustomerRole !== false;
   const maxDevicesRaw = Number(req.body?.maxDevices);
   const maxDevices = Number.isInteger(maxDevicesRaw) && maxDevicesRaw >= 1 ? Math.min(10, maxDevicesRaw) : DEFAULT_MAX_DEVICES;
   const countRaw = Number(req.body?.count);
@@ -333,13 +361,18 @@ app.post('/api/admin/keys', requireAdmin, (req, res) => {
   const durationMs = lifetime ? null : durationToMs(amount, unit);
   const durationLabel = lifetime ? 'Lifetime' : `${amount} ${unit}`;
 
-  const created = [];
+  const rawRecords = [];
   for (let i = 0; i < count; i++) {
     const rec = {
       key: generateKeyCode(),
       note: count > 1 && note ? `${note} #${i + 1}` : note,
       planName,
       priceUsd,
+      discordTarget,
+      discordUserId: null,
+      discordUsername: null,
+      dmDeliveredAt: null,
+      customerRoleAssigned: false,
       lifetime,
       adFree,
       maxDevices,
@@ -360,16 +393,96 @@ app.post('/api/admin/keys', requireAdmin, (req, res) => {
       revoked: false
     };
     db.keys.unshift(rec);
-    created.push(formatKeyForAdmin(rec));
+    rawRecords.push(rec);
   }
 
   recordAudit(
     count > 1 ? 'BATCH_CREATE' : 'CREATE_KEY',
-    count > 1 ? `${count} keys` : created[0].key,
+    count > 1 ? `${count} keys` : rawRecords[0].key,
     `${planName || durationLabel}${priceUsd > 0 ? ` · $${priceUsd.toFixed(2)}` : ''}${note ? ` · ${note}` : ''}`
   );
+
+  let delivery = null;
+  if (sendDm) {
+    delivery = await deliverKeyViaDiscordBot({
+      discordTarget,
+      keys: rawRecords.map((r) => r.key),
+      planName: planName || durationLabel,
+      durationLabel,
+      adFree,
+      maxDevices,
+      assignCustomerRole
+    });
+    if (delivery.ok) {
+      const now = Date.now();
+      for (const r of rawRecords) {
+        r.discordUserId = delivery.deliveredTo?.id || null;
+        r.discordUsername = delivery.deliveredTo?.username || null;
+        r.dmDeliveredAt = now;
+        r.customerRoleAssigned = Boolean(delivery.roleAssigned);
+      }
+      recordAudit(
+        'DM_DELIVER',
+        rawRecords.length > 1 ? `${rawRecords.length} keys` : rawRecords[0].key,
+        `Sent to @${delivery.deliveredTo?.username || discordTarget}${delivery.roleAssigned ? ' (+ Customer role)' : ''}`
+      );
+    } else {
+      recordAudit(
+        'DM_FAILED',
+        rawRecords.length > 1 ? `${rawRecords.length} keys` : rawRecords[0].key,
+        `${discordTarget}: ${delivery.error || 'failed'}`
+      );
+    }
+  }
+
   saveDb();
-  res.status(201).json({ key: created[0], keys: created });
+  const created = rawRecords.map(formatKeyForAdmin);
+  res.status(201).json({ key: created[0], keys: created, delivery });
+});
+
+app.post('/api/admin/keys/:key/deliver', requireAdmin, async (req, res) => {
+  const code = String(req.params.key || '').trim().toUpperCase();
+  const rec = db.keys.find((k) => k.key === code);
+  if (!rec) return res.status(404).json({ ok: false, error: 'Key not found' });
+
+  const discordTarget = String(req.body?.discordTarget || rec.discordTarget || rec.note || '').trim().slice(0, 80);
+  if (!discordTarget) {
+    return res.status(400).json({ ok: false, error: 'Enter a Discord username or user ID.' });
+  }
+  const assignCustomerRole = req.body?.assignCustomerRole !== false;
+
+  const delivery = await deliverKeyViaDiscordBot({
+    discordTarget,
+    keys: [rec.key],
+    planName: rec.planName || rec.durationLabel,
+    durationLabel: rec.durationLabel,
+    adFree: rec.adFree !== false,
+    maxDevices: getMaxDevices(rec),
+    assignCustomerRole
+  });
+
+  rec.discordTarget = discordTarget;
+  if (delivery.ok) {
+    rec.discordUserId = delivery.deliveredTo?.id || rec.discordUserId || null;
+    rec.discordUsername = delivery.deliveredTo?.username || rec.discordUsername || null;
+    rec.dmDeliveredAt = Date.now();
+    rec.customerRoleAssigned = Boolean(delivery.roleAssigned) || Boolean(rec.customerRoleAssigned);
+    recordAudit(
+      'DM_DELIVER',
+      rec.key,
+      `Sent to @${delivery.deliveredTo?.username || discordTarget}${delivery.roleAssigned ? ' (+ Customer role)' : ''}`
+    );
+    saveDb();
+    return res.json({ ok: true, key: formatKeyForAdmin(rec), delivery });
+  }
+
+  recordAudit('DM_FAILED', rec.key, `${discordTarget}: ${delivery.error || 'failed'}`);
+  saveDb();
+  return res.status(delivery.status === 404 ? 404 : delivery.status === 422 ? 422 : 502).json({
+    ok: false,
+    error: delivery.error || 'Failed to deliver DM',
+    delivery
+  });
 });
 
 app.patch('/api/admin/keys/:key', requireAdmin, (req, res) => {
@@ -511,10 +624,9 @@ app.get('/', (_req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[VeltLauncher License] Running on http://localhost:${PORT}`);
-  const botUrl = (process.env.BOT_KEEPALIVE_URL || 'https://veltclient-bot.onrender.com/').trim();
-  if (botUrl) {
+  if (BOT_INTERNAL_URL) {
     setInterval(() => {
-      fetch(botUrl).catch(() => {});
+      fetch(`${BOT_INTERNAL_URL}/`).catch(() => {});
     }, 4 * 60 * 1000);
   }
 });

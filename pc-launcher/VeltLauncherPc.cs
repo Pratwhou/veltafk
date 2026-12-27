@@ -15,10 +15,10 @@ namespace VeltLauncherPc
     internal static class Program
     {
 #if OWNER_EDITION
-        private const string AppVersion = "1.6.0-owner";
+        private const string AppVersion = "2.0.4-owner";
         private const bool IsOwnerEdition = true;
 #else
-        private const string AppVersion = "1.6.0";
+        private const string AppVersion = "2.0.4";
         private const bool IsOwnerEdition = false;
 #endif
         private const string NodeVersion = "v22.14.0";
@@ -62,7 +62,7 @@ namespace VeltLauncherPc
 
                 _tray = new NotifyIcon
                 {
-                    Text = IsOwnerEdition ? "VeltLauncher PC v1.6.0 (Owner)" : "VeltLauncher PC v1.6.0",
+                    Text = IsOwnerEdition ? "VeltLauncher PC v2.0.4 (Owner)" : "VeltLauncher PC v2.0.4",
                     Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application,
                     ContextMenuStrip = menu,
                     Visible = true
@@ -358,7 +358,7 @@ namespace VeltLauncherPc
                     {
                         try
                         {
-                            Process.Start(new ProcessStartInfo(b, "--app=" + url + " --window-size=1120,760")
+                            Process.Start(new ProcessStartInfo(b, "--app=" + url + " --window-size=1360,840")
                             {
                                 UseShellExecute = false
                             });
@@ -416,7 +416,7 @@ namespace VeltLauncherPc
                 FormBorderStyle = FormBorderStyle.None;
                 StartPosition = FormStartPosition.CenterScreen;
                 Size = new Size(420, 210);
-                BackColor = ColorTranslator.FromHtml("#121316");
+                BackColor = ColorTranslator.FromHtml("#141619");
                 TopMost = true;
                 DoubleBuffered = true;
 
@@ -424,34 +424,44 @@ namespace VeltLauncherPc
                 {
                     var g = e.Graphics;
                     g.SmoothingMode = SmoothingMode.AntiAlias;
-                    using (var pen = new Pen(ColorTranslator.FromHtml("#2A2E3B"), 1.5f))
+                    using (var pen = new Pen(ColorTranslator.FromHtml("#3A414F"), 1.5f))
                     {
                         g.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
                     }
 
-                    // Draw VeltLauncher VL + Amber Launch Chevron logo at (28, 30, size 56)
+                    // Draw redesigned VeltLauncher VL Emerald Crest at (28, 32, size 56)
                     float ox = 28f, oy = 32f, sc = 56f / 108f;
                     Func<float, float, PointF> Pt = (x, y) => new PointF(ox + x * sc, oy + y * sc);
 
-                    using (var bgB = new SolidBrush(ColorTranslator.FromHtml("#181A20")))
-                    using (var borderP = new Pen(Color.FromArgb(115, 229, 160, 13), 1.2f))
+                    using (var bgB = new SolidBrush(ColorTranslator.FromHtml("#1E2228")))
+                    using (var borderP = new Pen(ColorTranslator.FromHtml("#3A414F"), 1.2f))
                     {
                         g.FillRectangle(bgB, ox, oy, 56, 56);
                         g.DrawRectangle(borderP, ox, oy, 56, 56);
                     }
-                    using (var fgB = new SolidBrush(ColorTranslator.FromHtml("#F2F1EE")))
-                    using (var ambB = new SolidBrush(ColorTranslator.FromHtml("#E5A00D")))
+                    using (var fgB = new SolidBrush(ColorTranslator.FromHtml("#F3F3EE")))
+                    using (var emB = new SolidBrush(ColorTranslator.FromHtml("#47B840")))
+                    using (var mintB = new SolidBrush(ColorTranslator.FromHtml("#66D45E")))
+                    using (var goldB = new SolidBrush(ColorTranslator.FromHtml("#E8B339")))
                     {
+                        g.FillPolygon(emB, new[] { Pt(26, 10), Pt(82, 10), Pt(77, 15), Pt(31, 15) });
                         g.FillPolygon(fgB, new[] {
-                            Pt(26,32), Pt(37.5f,32), Pt(53.5f,70), Pt(69.5f,32), Pt(81,32),
-                            Pt(63.5f,73.5f), Pt(81,73.5f), Pt(77.5f,82), Pt(48,82)
+                            Pt(26,33), Pt(37.5f,33), Pt(53,69), Pt(68.5f,33), Pt(80,33),
+                            Pt(62.8f,72.5f), Pt(80,72.5f), Pt(76.5f,81), Pt(47.5f,81)
                         });
-                        g.FillPolygon(ambB, new[] {
-                            Pt(53.5f,18.5f), Pt(65,33.5f), Pt(58.6f,33.5f),
-                            Pt(53.5f,26.8f), Pt(48.4f,33.5f), Pt(42,33.5f)
+                        g.FillPolygon(emB, new[] {
+                            Pt(53,19.5f), Pt(65.5f,34.5f), Pt(58.8f,34.5f),
+                            Pt(53,27.6f), Pt(47.2f,34.5f), Pt(40.5f,34.5f)
                         });
-                        g.FillPolygon(ambB, new[] {
-                            Pt(53.5f,37.5f), Pt(57.6f,43), Pt(53.5f,48.5f), Pt(49.4f,43)
+                        g.FillPolygon(mintB, new[] {
+                            Pt(53,19.5f), Pt(65.5f,34.5f), Pt(62.2f,34.5f),
+                            Pt(53,23.5f), Pt(43.8f,34.5f), Pt(40.5f,34.5f)
+                        });
+                        g.FillPolygon(emB, new[] {
+                            Pt(53,38), Pt(58.5f,44.5f), Pt(53,51), Pt(47.5f,44.5f)
+                        });
+                        g.FillPolygon(goldB, new[] {
+                            Pt(53,16), Pt(55.4f,19), Pt(53,22), Pt(50.6f,19)
                         });
                     }
                 };
@@ -459,7 +469,7 @@ namespace VeltLauncherPc
                 var title = new Label
                 {
                     Text = "VeltLauncher",
-                    ForeColor = ColorTranslator.FromHtml("#F2F1EE"),
+                    ForeColor = ColorTranslator.FromHtml("#F3F3EE"),
                     Font = new Font("Segoe UI", 18f, FontStyle.Bold),
                     Location = new Point(98, 32),
                     AutoSize = true
@@ -467,7 +477,7 @@ namespace VeltLauncherPc
                 var sub = new Label
                 {
                     Text = "PC Edition · v" + AppVersion + " (Java + Bedrock)",
-                    ForeColor = ColorTranslator.FromHtml("#E5A00D"),
+                    ForeColor = ColorTranslator.FromHtml("#47B840"),
                     Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
                     Location = new Point(100, 66),
                     AutoSize = true
@@ -476,7 +486,7 @@ namespace VeltLauncherPc
                 _statusLabel = new Label
                 {
                     Text = "Starting VeltLauncher...",
-                    ForeColor = ColorTranslator.FromHtml("#9EA3B0"),
+                    ForeColor = ColorTranslator.FromHtml("#B0B6C0"),
                     Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
                     Location = new Point(28, 126),
                     Size = new Size(364, 22)
@@ -484,13 +494,13 @@ namespace VeltLauncherPc
 
                 _barTrack = new Panel
                 {
-                    BackColor = ColorTranslator.FromHtml("#232732"),
+                    BackColor = ColorTranslator.FromHtml("#282D36"),
                     Location = new Point(28, 156),
                     Size = new Size(364, 8)
                 };
                 _barFill = new Panel
                 {
-                    BackColor = ColorTranslator.FromHtml("#E5A00D"),
+                    BackColor = ColorTranslator.FromHtml("#47B840"),
                     Location = new Point(0, 0),
                     Size = new Size(36, 8)
                 };

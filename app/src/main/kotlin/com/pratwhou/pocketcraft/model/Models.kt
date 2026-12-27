@@ -29,7 +29,10 @@ data class AfkSettings(
     val lowHpDisconnect: Boolean = false,
     val lowHpThreshold: Int = 6,
     val keywordAlert: Boolean = false,
-    val keywords: List<String> = listOf("admin", "mod", "whisper")
+    val keywords: List<String> = listOf("admin", "mod", "whisper"),
+    val logNearbyPlayers: Boolean = true,
+    val nearbyLogRadius: Int = 12,
+    val logInteractions: Boolean = true
 )
 
 @Serializable
@@ -85,7 +88,8 @@ enum class ConnectionState {
 data class MsaCodePrompt(
     val userCode: String,
     val verificationUri: String,
-    val expiresInSec: Int = 900
+    val expiresInSec: Int = 900,
+    val edition: ServerEdition = ServerEdition.JAVA
 )
 
 data class ChatSpan(
@@ -135,8 +139,12 @@ data class InventorySlot(
     val itemId: Int,
     val count: Int,
     val name: String = "",
+    val material: String = "",
+    val headTextureUrl: String = "",
+    val tintRgb: Int? = null,
     val displaySpans: List<ChatSpan> = emptyList(),
     val lore: List<String> = emptyList(),
+    val loreSpans: List<List<ChatSpan>> = emptyList(),
     val enchanted: Boolean = false,
     val damage: Int = 0,
     val maxDamage: Int = 0

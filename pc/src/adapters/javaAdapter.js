@@ -172,33 +172,35 @@ export class JavaAdapter extends EventEmitter {
         // Ignore if pathfinder registry isn't ready
       }
 
-      // Load mineflayer-auto-eat on spawn (ESM loader API)
-      try {
-        if (typeof autoEatLoader === 'function') {
-          bot.loadPlugin(autoEatLoader);
-          if (bot.autoEat) {
-            bot.autoEat.setOpts({
-              priority: 'foodPoints',
-              minHunger: 16,
-              minHealth: 14,
-              strictErrors: false,
-              returnToLastItem: true
-            });
-            if (this.afkConfig.autoEat) {
-              bot.autoEat.enableAuto();
-            } else {
-              bot.autoEat.disableAuto();
+      // Load mineflayer-auto-eat on spawn ONLY for Owner Edition (public build excludes Auto-Eat)
+      if (this.ownerEdition) {
+        try {
+          if (typeof autoEatLoader === 'function') {
+            bot.loadPlugin(autoEatLoader);
+            if (bot.autoEat) {
+              bot.autoEat.setOpts({
+                priority: 'foodPoints',
+                minHunger: 16,
+                minHealth: 14,
+                strictErrors: false,
+                returnToLastItem: true
+              });
+              if (this.afkConfig.autoEat) {
+                bot.autoEat.enableAuto();
+              } else {
+                bot.autoEat.disableAuto();
+              }
+              bot.autoEat.on('eatStart', (opts) => {
+                this.emit('chat', this._makeSystemChat(`Auto-Eat: consuming ${opts?.food?.displayName || opts?.food?.name || 'food'}`));
+              });
+              bot.autoEat.on('eatFail', () => {
+                // Silent fail to avoid chat spam when out of food
+              });
             }
-            bot.autoEat.on('eatStart', (opts) => {
-              this.emit('chat', this._makeSystemChat(`Auto-Eat: consuming ${opts?.food?.displayName || opts?.food?.name || 'food'}`));
-            });
-            bot.autoEat.on('eatFail', () => {
-              // Silent fail to avoid chat spam when out of food
-            });
           }
+        } catch (err) {
+          this.emit('error', { message: `Auto-Eat init warning: ${err.message}` });
         }
-      } catch (err) {
-        this.emit('error', { message: `Auto-Eat init warning: ${err.message}` });
       }
 
       this._emitStatus('online', `Connected as ${bot.username}`, bot.username);
@@ -664,7 +666,7 @@ export class JavaAdapter extends EventEmitter {
 
   updateAfkConfig(nextConfig) {
     this.afkConfig = { ...this.afkConfig, ...nextConfig };
-    if (this.bot?.autoEat) {
+    if (this.ownerEdition && this.bot?.autoEat) {
       try {
         if (this.afkConfig.autoEat) {
           this.bot.autoEat.enableAuto();

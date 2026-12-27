@@ -49,6 +49,8 @@ export class BedrockAdapter extends EventEmitter {
     this.selectedSlot = 0;
     this.entities = new Map();
     this.activeControls = new Set();
+    this.velX = 0;
+    this.velZ = 0;
     this.inventorySlots = new Array(46).fill(null);
 
     this._statsTimer = null;
@@ -506,10 +508,10 @@ export class BedrockAdapter extends EventEmitter {
     }, 500);
 
     this._moveTimer = setInterval(() => {
-      if (this.activeControls.size > 0) {
+      if (this.activeControls.size > 0 || this.velX !== 0 || this.velZ !== 0) {
         this._sendMovementStep();
       }
-    }, 100);
+    }, 50);
 
     this._antiAfkTimer = setInterval(() => {
       this._runAntiAfkPulse();
@@ -518,9 +520,11 @@ export class BedrockAdapter extends EventEmitter {
 
   _sendMovementStep() {
     if (!this.client) return;
-    const speed = this.activeControls.has('sneak') ? 0.13 : 0.25;
-    const yawRad = (this.yaw * Math.PI) / 180;
+    if (Math.abs(this.velX) < 0.003) this.velX = 0;
+    if (Math.abs(this.velZ) < 0.003) this.velZ = 0;
 
+    const sneak = this.activeControls.has('sneak');
+    const jump = this.activeControls.has('jump');
     let forward = 0;
     let strafe = 0;
     if (this.activeControls.has('forward')) forward += 1;
@@ -528,25 +532,57 @@ export class BedrockAdapter extends EventEmitter {
     if (this.activeControls.has('right')) strafe += 1;
     if (this.activeControls.has('left')) strafe -= 1;
 
+    let fwdImp = 0;
+    let leftImp = 0;
     if (forward !== 0 || strafe !== 0) {
       const len = Math.hypot(forward, strafe);
-      forward /= len;
-      strafe /= len;
-      // Bedrock yaw: 0 = +Z (south), -90 = +X (east), 90 = -X (west)
-      const dx = (-Math.sin(yawRad) * forward - Math.cos(yawRad) * strafe) * speed;
-      const dz = (Math.cos(yawRad) * forward - Math.sin(yawRad) * strafe) * speed;
-      this.position.x += dx;
-      this.position.z += dz;
+      let ix = (-strafe / len) * 0.98;
+      let iz = (forward / len) * 0.98;
+      if (sneak) {
+        ix *= 0.3;
+        iz *= 0.3;
+      }
+      const sqLen = Math.hypot(ix, iz);
+      if (sqLen > 0) {
+        const mx = ix / sqLen;
+        const mz = iz / sqLen;
+        const ax = Math.abs(mx);
+        const az = Math.abs(mz);
+        const add = az > ax ? ax / az : az / ax;
+        const clamped = Math.min(sqLen * Math.sqrt(1 + add * add), 1);
+        leftImp = mx * clamped;
+        fwdImp = mz * clamped;
+      }
     }
 
-    this._sendPositionPacket(forward, strafe);
+    const moveSpeed = 0.1 * (0.21600002 / (0.6 * 0.6 * 0.6));
+    const yawRad = (this.yaw * Math.PI) / 180;
+    const sinY = Math.sin(yawRad);
+    const cosY = Math.cos(yawRad);
+    this.velX += (leftImp * cosY - fwdImp * sinY) * moveSpeed;
+    this.velZ += (fwdImp * cosY + leftImp * sinY) * moveSpeed;
+
+    const dx = this.velX;
+    const dz = this.velZ;
+    const dy = jump ? 0.42 : -0.0784000015258789;
+    this.position.x += dx;
+    this.position.z += dz;
+
+    this._sendPositionPacket(forward, -strafe, dx, dy, dz);
+
+    const drag = jump ? 0.91 : 0.546;
+    this.velX *= drag;
+    this.velZ *= drag;
+    if (Math.abs(this.velX) < 0.003) this.velX = 0;
+    if (Math.abs(this.velZ) < 0.003) this.velZ = 0;
   }
 
-  _sendPositionPacket(moveZ = 0, moveX = 0) {
+  _sendPositionPacket(moveZ = 0, moveX = 0, deltaX = 0, deltaY = -0.0784000015258789, deltaZ = 0) {
     if (!this.client) return;
     this.tick += 1n;
     try {
       if (this.serverAuthMovement) {
+        const jumping = this.activeControls.has('jump');
         this.client.queue('player_auth_input', {
           pitch: this.pitch,
           yaw: this.yaw,
@@ -557,23 +593,24 @@ export class BedrockAdapter extends EventEmitter {
             ascend: false,
             descend: false,
             north_jump: false,
-            jump_down: this.activeControls.has('jump'),
+            jump_down: jumping,
             sprint_down: this.activeControls.has('sprint'),
             change_height: false,
-            jumping: this.activeControls.has('jump'),
+            jumping,
             auto_jumping_in_water: false,
             sneaking: this.activeControls.has('sneak'),
             sneak_down: this.activeControls.has('sneak'),
             up: this.activeControls.has('forward'),
             down: this.activeControls.has('back'),
             left: this.activeControls.has('left'),
-            right: this.activeControls.has('right')
+            right: this.activeControls.has('right'),
+            vertical_collision: !jumping
           },
           input_mode: 'touch',
           play_mode: 'screen',
           interaction_model: 'touch',
           tick: this.tick,
-          delta: { x: 0, y: 0, z: 0 }
+          delta: { x: deltaX, y: deltaY, z: deltaZ }
         });
       } else {
         this.client.queue('move_player', {

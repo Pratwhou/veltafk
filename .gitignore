@@ -17,6 +17,7 @@ Thumbs.db
 # Compiled APKs / Bundles / Archives / Release Keystores (NEVER commit signing keys)
 *.apk
 *.aab
+*.exe
 *.zip
 *.keystore
 *.jks
