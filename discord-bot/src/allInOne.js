@@ -810,13 +810,30 @@ export async function handleAllInOneButton(interaction) {
   // Giveaway Join / Leave Button (with invite & role eligibility checks)
   if (customId.startsWith('gw_join_')) {
     const msgId = customId.replace('gw_join_', '');
+    const parsedFromEmbed = parseGiveawayFromMessage(interaction.message);
     let gw = db.giveaways[msgId];
     if (!gw) {
-      gw = parseGiveawayFromMessage(interaction.message);
+      gw = parsedFromEmbed;
       if (gw) {
         db.giveaways[gw.messageId] = gw;
         saveData();
       }
+    } else if (parsedFromEmbed) {
+      // Keep requirements synced if the giveaway embed was edited live
+      let changed = false;
+      if (gw.minInvites !== parsedFromEmbed.minInvites) {
+        gw.minInvites = parsedFromEmbed.minInvites;
+        changed = true;
+      }
+      if (gw.winnersCount !== parsedFromEmbed.winnersCount) {
+        gw.winnersCount = parsedFromEmbed.winnersCount;
+        changed = true;
+      }
+      if (gw.requiredRoleId !== parsedFromEmbed.requiredRoleId) {
+        gw.requiredRoleId = parsedFromEmbed.requiredRoleId;
+        changed = true;
+      }
+      if (changed) saveData();
     }
     if (!gw || gw.ended || gw.endsAt <= Date.now()) {
       if (gw && !gw.ended && gw.endsAt <= Date.now()) {
