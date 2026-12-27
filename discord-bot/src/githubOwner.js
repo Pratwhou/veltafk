@@ -623,7 +623,7 @@ async function executeSidekickTool(tool, args, { client, guild }) {
       const ch = await resolveGuildChannel(guild, args.channel);
       if (!ch || !ch.isTextBased()) throw new Error(`Text channel "${args.channel}" not found.`);
       if (args.title) {
-        const embed = new EmbedBuilder().setColor(0x7ab8f5).setTitle(String(args.title).slice(0, 250)).setDescription(String(args.content || '').slice(0, 4000));
+        const embed = new EmbedBuilder().setColor(0x55aaff).setTitle(String(args.title).slice(0, 250)).setDescription(String(args.content || '').slice(0, 4000));
         const sent = await ch.send({ embeds: [embed] });
         return { ok: true, channel: ch.name, messageId: sent.id };
       }
@@ -928,7 +928,7 @@ async function analyzePullRequest(details) {
 function buildPrEmbed(repo, details, analysis) {
   const { pr } = details;
   const { heuristics, aiSummary, finalVerdict } = analysis;
-  const color = finalVerdict === 'PRE_APPROVED' ? 0x73d69a : finalVerdict === 'FLAGGED' ? 0xef4444 : 0xeb5b34;
+  const color = finalVerdict === 'PRE_APPROVED' ? 0x47b840 : finalVerdict === 'FLAGGED' ? 0xe53935 : 0x47b840;
   const badge =
     finalVerdict === 'PRE_APPROVED'
       ? '✅ PRE-APPROVED (Ready for your final word)'
@@ -1237,7 +1237,7 @@ export async function handleGithubCommand(interaction) {
         (r) => `• **${r.name}** · \`${r.language || 'n/a'}\` · \`${r.license?.spdx_id || 'none'}\` · ⭐ ${r.stargazers_count} · issues: ${r.open_issues_count}`
       );
       const embed = new EmbedBuilder()
-        .setColor(0x7ab8f5)
+        .setColor(0x55aaff)
         .setTitle(`GitHub Portfolio — ${githubOwner} (${repos.length} public repos)`)
         .setDescription(lines.join('\n').slice(0, 3900) || 'No public repos found.')
         .setTimestamp();
@@ -1509,7 +1509,7 @@ export async function handleGithubChannelMessage(message, deps = {}) {
 
   if (lower === 'ai status' || lower === 'diag' || lower === 'provider status') {
     await message.reply({
-      embeds: [new EmbedBuilder().setColor(0x7ab8f5).setDescription(getProviderStatusSummary())]
+      embeds: [new EmbedBuilder().setColor(0x55aaff).setDescription(getProviderStatusSummary())]
     });
     return true;
   }
@@ -1614,7 +1614,7 @@ export async function handleGithubChannelMessage(message, deps = {}) {
 
     for (let i = 0; i < chunks.length; i++) {
       const embed = new EmbedBuilder()
-        .setColor(0x7ab8f5)
+        .setColor(0x55aaff)
         .setDescription(chunks[i])
         .setFooter({ text: chunks.length > 1 ? `${footerText} · Part ${i + 1}/${chunks.length}` : footerText });
       if (i === 0) await message.reply({ embeds: [embed] });
@@ -1623,7 +1623,7 @@ export async function handleGithubChannelMessage(message, deps = {}) {
 
     for (const c of confirmations) {
       const confirmEmbed = new EmbedBuilder()
-        .setColor(0xeb5b34)
+        .setColor(0x47b840)
         .setTitle('⚠️ Confirm Destructive Action')
         .setDescription(`${c.summary}\n\n*Expires in 5 minutes. Only the Owner can confirm.*`);
       const row = new ActionRowBuilder().addComponents(

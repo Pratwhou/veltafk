@@ -103,7 +103,7 @@ async function ensurePrivateOwnerChannel(guild, namePattern, createName, topic) 
   return ch;
 }
 
-async function logAdminAudit(title, description, color = 0xeb5b34) {
+async function logAdminAudit(title, description, color = 0x47b840) {
   try {
     if (!GUILD_ID) return;
     const guild = await client.guilds.fetch(GUILD_ID);
@@ -168,10 +168,10 @@ async function syncActiveUsersChannel() {
       const liveNow = isActuallyOnline(k);
       if (liveNow && !lastOnlineKeys.has(k.key)) {
         const who = k.mcUsername || k.note || k.key;
-        logAdminAudit('🟢 User Connected to Server', `**${who}** (\`${k.key}\`) joined \`${k.serverHost || 'Minecraft'}\`.`, 0x73d69a);
+        logAdminAudit('🟢 User Connected to Server', `**${who}** (\`${k.key}\`) joined \`${k.serverHost || 'Minecraft'}\`.`, 0x47b840);
       } else if (!liveNow && lastOnlineKeys.has(k.key)) {
         const who = k.mcUsername || k.note || k.key;
-        logAdminAudit('⚫ User Disconnected', `**${who}** (\`${k.key}\`) left the server.`, 0x747f8d);
+        logAdminAudit('⚫ User Disconnected', `**${who}** (\`${k.key}\`) left the server.`, 0x777e8c);
       }
     }
   }
@@ -214,7 +214,7 @@ async function syncActiveUsersChannel() {
   }
 
   const embed = new EmbedBuilder()
-    .setColor(0xeb5b34)
+    .setColor(0x47b840)
     .setTitle('👥 VeltLauncher Users Directory')
     .setDescription(sections.join('\n\n'))
     .setFooter({ text: `Total Keys: ${s.total} · Auto-refreshes every 60s · Audit log in #📜│admin-logs` })
@@ -327,18 +327,18 @@ function buildTicketTranscriptHtml(guild, ch, ordered, actorTag, reason) {
 <meta charset="utf-8">
 <title>VeltLauncher Ticket Transcript — #${escapeHtml(ch.name)}</title>
 <style>
-  body { background:#0E0E0D; color:#F2F3F5; font-family:Inter,Segoe UI,system-ui,sans-serif; margin:0; padding:24px; }
+  body { background:#141619; color:#F2F3F5; font-family:Inter,Segoe UI,system-ui,sans-serif; margin:0; padding:24px; }
   .wrap { max-width:920px; margin:0 auto; }
-  .hdr { background:#151513; border:1px solid #2B2A25; border-left:4px solid #EB5B34; border-radius:12px; padding:18px 20px; margin-bottom:18px; }
-  .hdr h1 { margin:0 0 8px; font-size:20px; color:#EB5B34; }
-  .hdr .info { font-size:13px; color:#A8B0C2; line-height:1.6; }
-  .msg { background:#151513; border:1px solid #1F2330; border-radius:10px; padding:12px 15px; margin-bottom:10px; }
+  .hdr { background:#1E2228; border:1px solid #3A414F; border-left:4px solid #47B840; border-radius:12px; padding:18px 20px; margin-bottom:18px; }
+  .hdr h1 { margin:0 0 8px; font-size:20px; color:#47B840; }
+  .hdr .info { font-size:13px; color:#B0B6C0; line-height:1.6; }
+  .msg { background:#1E2228; border:1px solid #282D36; border-radius:10px; padding:12px 15px; margin-bottom:10px; }
   .meta { display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:13px; }
-  .author { font-weight:700; color:#F7B731; }
-  .badge { background:#EB5B34; color:#0E0E0D; font-size:10px; font-weight:800; padding:1px 6px; border-radius:4px; }
-  .ts { color:#7E8699; font-size:12px; margin-left:auto; }
+  .author { font-weight:700; color:#E8B339; }
+  .badge { background:#47B840; color:#141619; font-size:10px; font-weight:800; padding:1px 6px; border-radius:4px; }
+  .ts { color:#777E8C; font-size:12px; margin-left:auto; }
   .msg-text { font-size:14px; line-height:1.5; word-break:break-word; }
-  .embed { background:#1B1A17; border-left:3px solid #EB5B34; padding:8px 12px; border-radius:6px; margin-top:6px; font-size:13px; }
+  .embed { background:#282D36; border-left:3px solid #47B840; padding:8px 12px; border-radius:6px; margin-top:6px; font-size:13px; }
   .embed-title { font-weight:700; color:#FFFFFF; margin-bottom:4px; }
   .embed-desc { color:#C6CCD8; }
   .embed-field { color:#C6CCD8; margin-top:4px; }
@@ -378,7 +378,7 @@ async function saveTicketTranscript(guild, ch, actorUser, reason = '', isClosing
   if (logsCh) {
     const logFile = new AttachmentBuilder(htmlBuf, { name: fileName });
     const logEmbed = new EmbedBuilder()
-      .setColor(isClosing ? 0x73d69a : 0xeb5b34)
+      .setColor(isClosing ? 0x47b840 : 0x47b840)
       .setTitle(isClosing ? '🔒 Ticket Closed · Transcript Saved' : '📄 Ticket Transcript Saved')
       .addFields(
         { name: 'Ticket Channel', value: `#${ch.name}`, inline: true },
@@ -406,7 +406,7 @@ async function closeTicketChannel(guild, ch, actorUser, { saveTranscript = true,
         const opener = await client.users.fetch(savedInfo.openerId);
         const dmFile = new AttachmentBuilder(savedInfo.htmlBuf, { name: savedInfo.fileName });
         const dmEmbed = new EmbedBuilder()
-          .setColor(0xeb5b34)
+          .setColor(0x47b840)
           .setTitle('📄 Your VeltLauncher Ticket Transcript')
           .setDescription(
             `Your support ticket **#${ch.name}** in **${guild.name}** was closed by **${actorUser.tag}**.\n` +
@@ -615,6 +615,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildInvites,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.GuildMessageTyping,
     GatewayIntentBits.GuildModeration,
@@ -733,7 +734,7 @@ client.on('interactionCreate', async (interaction) => {
           if (targetMember) {
             try {
               const buyerEmbed = new EmbedBuilder()
-                .setColor(0xeb5b34)
+                .setColor(0x47b840)
                 .setTitle('🔑 Your VeltLauncher Access Key')
                 .setDescription(
                   `Hey ${targetMember.user.username}! Your **VeltLauncher** access key is ready.\n\n` +
@@ -758,7 +759,7 @@ client.on('interactionCreate', async (interaction) => {
         }
 
         const embed = new EmbedBuilder()
-          .setColor(0xeb5b34)
+          .setColor(0x47b840)
           .setTitle('🔑 New VeltLauncher Access Key Generated')
           .addFields(
             { name: 'Duration', value: rec.durationLabel, inline: true },
@@ -769,7 +770,7 @@ client.on('interactionCreate', async (interaction) => {
           .setFooter({ text: 'Long-press & Copy Text above to copy ONLY the clean key (no backticks)' })
           .setTimestamp();
         await interaction.editReply({ content: rec.key, embeds: [embed] });
-        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**DM:** ${dmStatus}\n**By:** ${interaction.user}`, 0x73d69a);
+        logAdminAudit('🔑 Key Generated', `**Key:** \`${rec.key}\`\n**Duration:** ${rec.durationLabel}\n**User / Note:** ${rec.note || '—'}\n**DM:** ${dmStatus}\n**By:** ${interaction.user}`, 0x47b840);
         syncActiveUsersChannel().catch(() => {});
         return;
       }
@@ -825,7 +826,7 @@ client.on('interactionCreate', async (interaction) => {
         logAdminAudit(
           '⏱️ Active Plan / Ads Edited',
           `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**Plan:** ${data.key.durationLabel}\n**Ads Mode:** ${adsLabel}\n**By:** ${interaction.user}`,
-          0xeb5b34
+          0x47b840
         );
         syncActiveUsersChannel().catch(() => {});
         return;
@@ -844,7 +845,7 @@ client.on('interactionCreate', async (interaction) => {
         logAdminAudit(
           revoked ? '🚫 Key Revoked' : '✅ Key Restored',
           `**Key:** \`${data.key.key}\`\n**User / Note:** ${data.key.note || '—'}\n**By:** ${interaction.user}`,
-          revoked ? 0xed4245 : 0x73d69a
+          revoked ? 0xe53935 : 0x47b840
         );
         syncActiveUsersChannel().catch(() => {});
         return;
@@ -854,7 +855,7 @@ client.on('interactionCreate', async (interaction) => {
         const key = interaction.fields.getTextInputValue('key').trim().toUpperCase();
         const data = await licenseApi('PATCH', `/api/admin/keys/${key}`, { resetDevice: true });
         await interaction.editReply({ content: `Device lock cleared on \`${data.key.key}\`.` });
-        logAdminAudit('📱 Device Lock Reset', `**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`, 0x5865f2);
+        logAdminAudit('📱 Device Lock Reset', `**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`, 0x55aaff);
         syncActiveUsersChannel().catch(() => {});
         return;
       }
@@ -923,7 +924,7 @@ client.on('interactionCreate', async (interaction) => {
         logAdminAudit(
           nextRevoked ? '🚫 Key Revoked' : '✅ Key Restored',
           `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`,
-          nextRevoked ? 0xed4245 : 0x73d69a
+          nextRevoked ? 0xe53935 : 0x47b840
         );
         syncActiveUsersChannel().catch(() => {});
         return;
@@ -936,7 +937,7 @@ client.on('interactionCreate', async (interaction) => {
           content: `📱 Device lock cleared for **${label}** (\`${data.key.key}\`).`,
           components: []
         });
-        logAdminAudit('📱 Device Lock Reset', `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`, 0x5865f2);
+        logAdminAudit('📱 Device Lock Reset', `**User:** ${label}\n**Key:** \`${data.key.key}\`\n**By:** ${interaction.user}`, 0x55aaff);
         syncActiveUsersChannel().catch(() => {});
         return;
       }
@@ -975,7 +976,7 @@ client.on('interactionCreate', async (interaction) => {
             return `${icon} \`${k.key}\` · **${k.durationLabel}** · ${who}`;
           });
           const embed = new EmbedBuilder()
-            .setColor(0xeb5b34)
+            .setColor(0x47b840)
             .setTitle('📊 VeltLauncher Live Users & Keys')
             .setDescription(rows.length ? rows.join('\n') : 'No active or unused keys right now. Click **Generate Key** to create one.')
             .addFields(
@@ -1145,7 +1146,7 @@ client.on('interactionCreate', async (interaction) => {
         });
 
         const embed = new EmbedBuilder()
-          .setColor(0xeb5b34)
+          .setColor(0x47b840)
           .setTitle(`${info.title} #${ticketNum}`)
           .setDescription(`Hi ${user}, thanks for reaching out to **VeltLauncher Support**.\n\n${info.prompt}`)
           .setFooter({ text: `VeltLauncher Support · Ticket #${ticketNum}` })
@@ -1175,7 +1176,7 @@ client.on('interactionCreate', async (interaction) => {
         const logsCh = channels.find((c) => c && c.type === ChannelType.GuildText && /ticket-logs/i.test(c.name));
         if (logsCh) {
           const openEmbed = new EmbedBuilder()
-            .setColor(0xeb5b34)
+            .setColor(0x47b840)
             .setTitle(`Ticket Opened · ${info.title} #${ticketNum}`)
             .addFields(
               { name: 'Channel', value: `#${chName}`, inline: true },
@@ -1243,7 +1244,7 @@ client.on('interactionCreate', async (interaction) => {
     if (commandName === 'serverinfo') {
       const embed = new EmbedBuilder()
         .setTitle(guild.name)
-        .setColor(0xeb5b34)
+        .setColor(0x47b840)
         .addFields(
           { name: 'Members', value: String(guild.memberCount), inline: true },
           { name: 'Channels', value: String(guild.channels.cache.size), inline: true },
@@ -1323,7 +1324,7 @@ client.on('interactionCreate', async (interaction) => {
       const title = interaction.options.getString('title', true);
       const message = interaction.options.getString('message', true);
       const target = interaction.options.getChannel('channel') || interaction.channel;
-      const embed = new EmbedBuilder().setTitle(title).setDescription(message).setColor(0x73d69a).setTimestamp();
+      const embed = new EmbedBuilder().setTitle(title).setDescription(message).setColor(0x47b840).setTimestamp();
       await target.send({ embeds: [embed] });
       await interaction.reply({ content: `Announcement posted in ${target}.`, ephemeral: true });
     } else if (commandName === 'create-channel') {
@@ -1397,7 +1398,7 @@ client.on('interactionCreate', async (interaction) => {
       });
       const rec = data.key;
       const embed = new EmbedBuilder()
-        .setColor(0xeb5b34)
+        .setColor(0x47b840)
         .setTitle('🔑 New VeltLauncher Access Key Generated')
         .setDescription(`\`\`\`\n${rec.key}\n\`\`\``)
         .addFields(
@@ -1417,7 +1418,7 @@ client.on('interactionCreate', async (interaction) => {
         return `${icon} \`${k.key}\` · **${k.durationLabel}** · ${who}`;
       });
       const embed = new EmbedBuilder()
-        .setColor(0xeb5b34)
+        .setColor(0x47b840)
         .setTitle('📊 VeltLauncher Live Users & Keys')
         .setDescription(rows.length ? rows.join('\n') : 'No keys created yet. Run `/key-create` to generate one.')
         .addFields(
@@ -1476,7 +1477,7 @@ client.on('guildMemberAdd', async (member) => {
     const dlCh = channels.find((c) => c && c.type === ChannelType.GuildText && /downloads/i.test(c.name));
 
     const embed = new EmbedBuilder()
-      .setColor(0xeb5b34)
+      .setColor(0x47b840)
       .setTitle(`Welcome to ${member.guild.name}`)
       .setDescription(
         `Hey ${member}, welcome to **VeltLauncher**!\n\n` +
@@ -1699,7 +1700,7 @@ client.on('messageCreate', async (message) => {
         const warn = await message.reply({
           embeds: [
             new EmbedBuilder()
-              .setColor(0xeb5b34)
+              .setColor(0x47b840)
               .setTitle('⭐ Please Follow the Vouch Format')
               .setDescription(
                 'Kindly post your vouch using the suggested format:\n' +
@@ -1731,7 +1732,7 @@ client.on('messageCreate', async (message) => {
     const chunks = splitDiscordText(reply, 3900);
     for (let i = 0; i < chunks.length; i++) {
       const embed = new EmbedBuilder()
-        .setColor(0xeb5b34)
+        .setColor(0x47b840)
         .setDescription(chunks[i])
         .setFooter({
           text: chunks.length > 1
@@ -1750,16 +1751,243 @@ client.on('messageCreate', async (message) => {
   }
 });
 
-// Optional lightweight HTTP health server so Render Web Service keeps the bot alive 24/7
+async function resolveDiscordBuyer(rawTarget) {
+  const clean = String(rawTarget || '')
+    .trim()
+    .replace(/^<@!?(\d{17,20})>$/, '$1')
+    .replace(/^@+/, '')
+    .trim();
+  if (!clean) throw new Error('Missing Discord username or user ID.');
+
+  let guild = null;
+  try {
+    guild = GUILD_ID
+      ? await client.guilds.fetch(GUILD_ID)
+      : client.guilds.cache.find((g) => /velt/i.test(g.name)) || client.guilds.cache.first() || null;
+  } catch {
+    guild = client.guilds.cache.find((g) => /velt/i.test(g.name)) || client.guilds.cache.first() || null;
+  }
+
+  if (/^\d{17,20}$/.test(clean)) {
+    const user = await client.users.fetch(clean);
+    const member = guild ? await guild.members.fetch(clean).catch(() => null) : null;
+    return { user, member, guild };
+  }
+
+  if (!guild) {
+    throw new Error('Cannot search by username without access to the VeltLauncher guild — use a numeric Discord User ID.');
+  }
+
+  const needle = clean.toLowerCase();
+  const matchExact = (col) =>
+    col.find(
+      (m) =>
+        m.user.username.toLowerCase() === needle ||
+        (m.user.globalName && m.user.globalName.toLowerCase() === needle) ||
+        (m.displayName && m.displayName.toLowerCase() === needle)
+    );
+
+  let found = await guild.members.search({ query: clean, limit: 10 }).catch(() => null);
+  let member = found && found.size ? matchExact(found) || (found.size === 1 ? found.first() : null) : null;
+
+  if (!member) {
+    const allMembers = await guild.members.fetch().catch(() => null);
+    if (allMembers) {
+      member = matchExact(allMembers);
+      if (!member) {
+        const prefixHits = allMembers.filter(
+          (m) =>
+            m.user.username.toLowerCase().startsWith(needle) ||
+            (m.user.globalName && m.user.globalName.toLowerCase().startsWith(needle)) ||
+            (m.displayName && m.displayName.toLowerCase().startsWith(needle))
+        );
+        if (prefixHits.size === 1) {
+          member = prefixHits.first();
+        } else if (prefixHits.size > 1) {
+          const sample = [...prefixHits.values()].slice(0, 5).map((m) => `@${m.user.username}`).join(', ');
+          throw new Error(`Multiple members match "${clean}": ${sample}. Enter the exact username or User ID.`);
+        } else {
+          const subHits = allMembers.filter(
+            (m) =>
+              m.user.username.toLowerCase().includes(needle) ||
+              (m.user.globalName && m.user.globalName.toLowerCase().includes(needle)) ||
+              (m.displayName && m.displayName.toLowerCase().includes(needle))
+          );
+          if (subHits.size === 1) {
+            member = subHits.first();
+          } else if (subHits.size > 1) {
+            const sample = [...subHits.values()].slice(0, 5).map((m) => `@${m.user.username}`).join(', ');
+            throw new Error(`Multiple members match "${clean}": ${sample}. Enter the exact username or User ID.`);
+          }
+        }
+      }
+    }
+  }
+
+  if (!member) {
+    throw new Error(`Could not find "${clean}" in ${guild.name}. Check spelling or use their numeric Discord User ID.`);
+  }
+  return { user: member.user, member, guild };
+}
+
+function readJsonBody(req, maxBytes = 32 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+// Optional lightweight HTTP server: Render health checks + authenticated Admin Console auto-DM delivery
 if (process.env.PORT) {
   const port = Number(process.env.PORT);
   http
-    .createServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, bot: client.user?.tag || 'starting' }));
+    .createServer(async (req, res) => {
+      const reqPath = (req.url || '/').split('?')[0];
+      if (req.method === 'POST' && reqPath === '/internal/deliver-key') {
+        const secret = String(req.headers['x-admin-secret'] || '').trim();
+        if (secret !== LICENSE_ADMIN_SECRET) {
+          return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+        if (!client.isReady()) {
+          return sendJson(res, 503, { ok: false, error: 'Discord bot is still starting up — retry in a few seconds.' });
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+
+        const discordTarget = String(body.discordTarget || '').trim();
+        const keys = Array.isArray(body.keys)
+          ? body.keys.map((k) => String(k || '').trim()).filter(Boolean)
+          : [];
+        if (!discordTarget || keys.length === 0) {
+          return sendJson(res, 400, { ok: false, error: 'Missing discordTarget or keys.' });
+        }
+
+        const planName = String(body.planName || body.durationLabel || 'VeltLauncher Access').trim();
+        const adFree = body.adFree !== false;
+        const maxDevices = Math.max(1, Number(body.maxDevices || 2));
+        const assignCustomerRole = body.assignCustomerRole !== false;
+
+        let target;
+        try {
+          target = await resolveDiscordBuyer(discordTarget);
+        } catch (err) {
+          return sendJson(res, 404, { ok: false, error: err.message });
+        }
+
+        const { user, member, guild } = target;
+        const embed = new EmbedBuilder()
+          .setColor(0x47b840)
+          .setTitle('🎉 Your VeltLauncher Access Key Is Ready!')
+          .setDescription(
+            [
+              `Thanks for supporting **VeltLauncher**, ${user}!`,
+              '',
+              `**Access Key${keys.length > 1 ? 's' : ''}:**`,
+              '```',
+              keys.join('\n'),
+              '```',
+              `• **Plan:** ${planName}`,
+              `• **Tier:** ${adFree ? 'Ad-Free Pro' : 'With Ads'}`,
+              `• **Simultaneous Devices:** Up to **${maxDevices}** (e.g., 1 PC + 1 phone)`,
+              '',
+              '**How to Activate:**',
+              '1. Download the latest build from **#downloads**.',
+              '2. Paste your key on the launch screen.',
+              '3. Sign in with your official Microsoft account (Java **or** Bedrock / Pocket Edition).',
+              '4. Enjoy — and feel free to leave a review in **#vouches**!'
+            ].join('\n')
+          )
+          .setFooter({ text: 'VeltLauncher • Official Key Delivery • Never share your key publicly' })
+          .setTimestamp();
+
+        let dm;
+        try {
+          dm = await user.send({
+            content: keys.length === 1 ? `\`${keys[0]}\`` : keys.map((k) => `\`${k}\``).join('\n'),
+            embeds: [embed]
+          });
+        } catch (err) {
+          const msg =
+            err?.code === 50007
+              ? `@${user.username} has DMs disabled or blocked the bot.`
+              : `Discord DM failed: ${err?.message || 'unknown error'}`;
+          return sendJson(res, 422, { ok: false, error: msg });
+        }
+
+        let roleAssigned = false;
+        let roleNote = '';
+        if (assignCustomerRole && member && guild) {
+          try {
+            const roles = await guild.roles.fetch();
+            const customerRole = [...roles.values()].find((r) => /\bcustomer\b/i.test(r.name) && !r.managed);
+            if (customerRole) {
+              if (!member.roles.cache.has(customerRole.id)) {
+                await member.roles.add(customerRole, 'Auto-granted upon VeltLauncher key delivery');
+              }
+              roleAssigned = true;
+            } else {
+              roleNote = 'Customer role not found';
+            }
+          } catch (err) {
+            roleNote = `Role add skipped: ${err.message}`;
+          }
+        }
+
+        logAdminAudit(
+          '📬 Key DM Delivered',
+          [
+            `**To:** ${user} (\`@${user.username}\` / \`${user.id}\`)`,
+            `**Key${keys.length > 1 ? 's' : ''}:** ${keys.map((k) => `\`${k}\``).join(', ')}`,
+            `**Plan:** ${planName} · ${adFree ? 'Ad-Free' : 'With Ads'}`,
+            `**Customer Role:** ${roleAssigned ? 'Assigned ✅' : roleNote || 'Skipped'}`
+          ].join('\n'),
+          0x47b840
+        ).catch(() => {});
+
+        return sendJson(res, 200, {
+          ok: true,
+          deliveredTo: {
+            id: user.id,
+            username: user.username,
+            displayName: member?.displayName || user.globalName || user.username
+          },
+          dmMessageId: dm.id,
+          roleAssigned,
+          roleNote: roleNote || undefined
+        });
+      }
+
+      return sendJson(res, 200, { ok: true, bot: client.user?.tag || 'starting', giveawaysV2: true });
     })
     .listen(port, '0.0.0.0', () => {
-      console.log(`[DiscordManager] Health server listening on :${port}`);
+      console.log(`[DiscordManager] Health & delivery server listening on :${port}`);
     });
 }
 

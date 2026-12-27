@@ -1,6 +1,18 @@
 ﻿import fs from 'node:fs';
 import path from 'node:path';
 import {
+  checkGiveawayEligibility,
+  formatGiveawayFooter,
+  parseDurationMs,
+  parseGiveawayFromMessage
+} from './giveawayCore.js';
+export {
+  checkGiveawayEligibility,
+  formatGiveawayFooter,
+  parseDurationMs,
+  parseGiveawayFromMessage
+};
+import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
@@ -11,6 +23,7 @@ import {
 } from 'discord.js';
 
 const DATA_FILE = path.resolve('bot-data.json');
+const STATE_PREFIX = '📌 **[VeltLauncher Giveaway State — Do Not Delete]**';
 
 function loadData() {
   try {
@@ -19,6 +32,8 @@ function loadData() {
       return {
         warnings: parsed.warnings || {},
         giveaways: parsed.giveaways || {},
+        inviteStats: parsed.inviteStats || {},
+        giveawayStateMessageId: parsed.giveawayStateMessageId || null,
         automod: {
           antiInvite: true,
           antiSpam: true,
@@ -36,6 +51,8 @@ function loadData() {
   return {
     warnings: {},
     giveaways: {},
+    inviteStats: {},
+    giveawayStateMessageId: null,
     automod: { antiInvite: true, antiSpam: true, antiCaps: false, bannedWords: [] },
     autoroleId: null,
     modlogChannelId: null,
@@ -45,6 +62,10 @@ function loadData() {
 }
 
 let db = loadData();
+let stateSyncTimer = null;
+let stateClientRef = null;
+const guildInviteCache = new Map(); // guildId -> Map(code -> { uses, inviterId })
+
 function saveData() {
   try {
     fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
@@ -53,16 +74,233 @@ function saveData() {
   }
 }
 
-export function parseDurationMs(input) {
-  const m = String(input || '').trim().toLowerCase().match(/^(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)$/);
-  if (!m) return null;
-  const val = Number(m[1]);
-  const u = m[2];
-  if (u.startsWith('s')) return val * 1000;
-  if (u.startsWith('m')) return val * 60 * 1000;
-  if (u.startsWith('h')) return val * 3600 * 1000;
-  if (u.startsWith('d')) return val * 86400 * 1000;
-  return null;
+function scheduleRemoteGiveawaySync(client) {
+  if (client) stateClientRef = client;
+  if (stateSyncTimer) clearTimeout(stateSyncTimer);
+  stateSyncTimer = setTimeout(() => {
+    stateSyncTimer = null;
+    if (stateClientRef) {
+      syncRemoteGiveawayState(stateClientRef).catch((e) =>
+        console.error('[GiveawayState] Remote sync error:', e.message)
+      );
+    }
+  }, 2500);
+}
+
+function buildCompactGiveawayState() {
+  const giveaways = {};
+  for (const [id, gw] of Object.entries(db.giveaways)) {
+    if (!gw || typeof gw !== 'object') continue;
+    // Keep all active giveaways and the 10 most recent ended ones so state fits comfortably in 2000 chars
+    if (!gw.ended) giveaways[id] = gw;
+  }
+  const endedSorted = Object.entries(db.giveaways)
+    .filter(([, gw]) => gw && gw.ended)
+    .sort((a, b) => (b[1].endsAt || 0) - (a[1].endsAt || 0))
+    .slice(0, 5);
+  for (const [id, gw] of endedSorted) giveaways[id] = gw;
+  return {
+    giveaways,
+    inviteStats: db.inviteStats || {},
+    updatedAt: Date.now()
+  };
+}
+
+async function findAdminLogsChannel(guild) {
+  const channels = await guild.channels.fetch().catch(() => null);
+  if (!channels) return null;
+  return channels.find((c) => c && c.type === ChannelType.GuildText && /admin-logs/i.test(c.name)) || null;
+}
+
+async function syncRemoteGiveawayState(client) {
+  const guildId = process.env.GUILD_ID?.trim();
+  if (!guildId || !client?.user) return;
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild) return;
+  const logsCh = await findAdminLogsChannel(guild);
+  if (!logsCh) return;
+
+  const payload = JSON.stringify(buildCompactGiveawayState());
+  const content = `${STATE_PREFIX}\n\`\`\`json\n${payload}\n\`\`\``;
+  if (content.length > 1990) {
+    // Fallback: keep only active giveaways if payload nears Discord's 2000-char limit
+    const activeOnly = {
+      giveaways: Object.fromEntries(Object.entries(db.giveaways).filter(([, gw]) => gw && !gw.ended)),
+      inviteStats: db.inviteStats || {},
+      updatedAt: Date.now()
+    };
+    const trimmed = `${STATE_PREFIX}\n\`\`\`json\n${JSON.stringify(activeOnly)}\n\`\`\``;
+    if (trimmed.length > 1990) return;
+    return upsertStateMessage(logsCh, client, trimmed);
+  }
+  return upsertStateMessage(logsCh, client, content);
+}
+
+async function upsertStateMessage(logsCh, client, content) {
+  let msg = null;
+  if (db.giveawayStateMessageId) {
+    msg = await logsCh.messages.fetch(db.giveawayStateMessageId).catch(() => null);
+  }
+  if (!msg) {
+    const recent = await logsCh.messages.fetch({ limit: 50 }).catch(() => null);
+    msg = recent?.find((m) => m.author?.id === client.user.id && m.content?.startsWith(STATE_PREFIX)) || null;
+  }
+  if (msg) {
+    db.giveawayStateMessageId = msg.id;
+    await msg.edit({ content });
+  } else {
+    const sent = await logsCh.send({ content });
+    db.giveawayStateMessageId = sent.id;
+    saveData();
+  }
+}
+
+async function hydrateRemoteGiveawayState(client) {
+  const guildId = process.env.GUILD_ID?.trim();
+  if (!guildId || !client?.user) return;
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild) return;
+
+  // 1. Load persisted JSON state from #📜│admin-logs
+  const logsCh = await findAdminLogsChannel(guild);
+  if (logsCh) {
+    const recent = await logsCh.messages.fetch({ limit: 50 }).catch(() => null);
+    const stateMsg = recent?.find((m) => m.author?.id === client.user.id && m.content?.startsWith(STATE_PREFIX));
+    if (stateMsg) {
+      db.giveawayStateMessageId = stateMsg.id;
+      const m = stateMsg.content.match(/```json\s*([\s\S]*?)\s*```/);
+      if (m) {
+        try {
+          const parsed = JSON.parse(m[1]);
+          if (parsed.giveaways && typeof parsed.giveaways === 'object') {
+            for (const [id, gw] of Object.entries(parsed.giveaways)) {
+              if (!db.giveaways[id]) {
+                db.giveaways[id] = gw;
+              } else {
+                // Merge entries uniquely across restart snapshots
+                db.giveaways[id].entries = [...new Set([...(db.giveaways[id].entries || []), ...(gw.entries || [])])];
+                if (gw.ended) db.giveaways[id].ended = true;
+              }
+            }
+          }
+          if (parsed.inviteStats && typeof parsed.inviteStats === 'object') {
+            for (const [uid, cnt] of Object.entries(parsed.inviteStats)) {
+              db.inviteStats[uid] = Math.max(db.inviteStats[uid] || 0, Number(cnt) || 0);
+            }
+          }
+          console.log(`[GiveawayState] Hydrated ${Object.keys(db.giveaways).length} giveaway(s) from #${logsCh.name}`);
+        } catch (err) {
+          console.error('[GiveawayState] Parse error:', err.message);
+        }
+      }
+    }
+  }
+
+  // 2. Scan #*giveaway* channels to auto-hydrate any active bot giveaway message missing from state
+  const channels = await guild.channels.fetch().catch(() => null);
+  let discovered = 0;
+  if (channels) {
+    for (const ch of channels.values()) {
+      if (!ch || ch.type !== ChannelType.GuildText || !/giveaway/i.test(ch.name)) continue;
+      const msgs = await ch.messages.fetch({ limit: 30 }).catch(() => null);
+      if (!msgs) continue;
+      for (const msg of msgs.values()) {
+        if (msg.author?.id !== client.user.id || db.giveaways[msg.id]) continue;
+        const parsedGw = parseGiveawayFromMessage(msg);
+        if (parsedGw) {
+          db.giveaways[parsedGw.messageId] = parsedGw;
+          discovered++;
+        }
+      }
+    }
+  }
+  saveData();
+  if (discovered > 0) {
+    console.log(`[GiveawayState] Auto-hydrated ${discovered} giveaway message(s) from #giveaways`);
+    scheduleRemoteGiveawaySync(client);
+  }
+}
+
+async function seedGuildInvites(guild) {
+  try {
+    const invites = await guild.invites.fetch();
+    const map = new Map();
+    for (const inv of invites.values()) {
+      map.set(inv.code, { uses: inv.uses || 0, inviterId: inv.inviterId || inv.inviter?.id || null });
+    }
+    guildInviteCache.set(guild.id, map);
+  } catch {}
+}
+
+export async function getMemberInviteCount(guild, userId) {
+  let liveUses = 0;
+  try {
+    const invites = await guild.invites.fetch();
+    const cache = new Map();
+    for (const inv of invites.values()) {
+      const inviterId = inv.inviterId || inv.inviter?.id || null;
+      cache.set(inv.code, { uses: inv.uses || 0, inviterId });
+      if (inviterId === userId) {
+        liveUses += inv.uses || 0;
+      }
+    }
+    guildInviteCache.set(guild.id, cache);
+  } catch {}
+  return Math.max(liveUses, db.inviteStats[userId] || 0);
+}
+
+async function ensureGiveawaysChannel(guild, botUserId) {
+  const channels = await guild.channels.fetch();
+  const existing = channels.find((c) => c && c.type === ChannelType.GuildText && /giveaway/i.test(c.name));
+  if (existing) return existing;
+  const communityCat = channels.find((c) => c && c.type === ChannelType.GuildCategory && /community/i.test(c.name));
+  const roles = await guild.roles.fetch();
+  const overwrites = [
+    {
+      id: guild.id,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AddReactions],
+      deny: [
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.SendMessagesInThreads,
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads
+      ]
+    },
+    {
+      id: botUserId,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.EmbedLinks,
+        PermissionFlagsBits.AttachFiles,
+        PermissionFlagsBits.ManageMessages,
+        PermissionFlagsBits.MentionEveryone,
+        PermissionFlagsBits.ReadMessageHistory
+      ]
+    }
+  ];
+  for (const r of roles.values()) {
+    if (/^(👑\s*)?owner$/i.test(r.name) || /^(🛡️\s*)?admin$/i.test(r.name)) {
+      overwrites.push({
+        id: r.id,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.EmbedLinks,
+          PermissionFlagsBits.ManageMessages,
+          PermissionFlagsBits.MentionEveryone,
+          PermissionFlagsBits.ReadMessageHistory
+        ]
+      });
+    }
+  }
+  return guild.channels.create({
+    name: '🎉│giveaways',
+    type: ChannelType.GuildText,
+    parent: communityCat?.id || null,
+    topic: 'Official VeltLauncher giveaways — click Join Giveaway to enter! (Check /invites for requirements)',
+    permissionOverwrites: overwrites
+  });
 }
 
 export const allInOneCommands = [
@@ -145,15 +383,32 @@ export const allInOneCommands = [
     .addStringOption((o) => o.setName('add_word').setDescription('Add a banned word to filter'))
     .addStringOption((o) => o.setName('remove_word').setDescription('Remove a banned word from filter')),
 
-  // ---- GIVEAWAYBOT: Interactive Giveaways ----
+  // ---- GIVEAWAYBOT: Interactive Invite-Gated Giveaways ----
   new SlashCommandBuilder()
     .setName('giveaway-start')
-    .setDescription('[Giveaway] Start an interactive button giveaway')
+    .setDescription('[Giveaway] Start an interactive button giveaway in #giveaways')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addStringOption((o) => o.setName('prize').setDescription('Prize (e.g. VeltLauncher Monthly Key)').setRequired(true))
-    .addStringOption((o) => o.setName('duration').setDescription('Duration (e.g. 30m, 2h, 1d, 7d)').setRequired(true))
+    .addStringOption((o) => o.setName('prize').setDescription('Prize (e.g. VeltLauncher 1-Month Key)').setRequired(true))
+    .addStringOption((o) => o.setName('duration').setDescription('Duration (e.g. 30m, 12h, 2d, 7d)').setRequired(true))
     .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners (1-20)').setMinValue(1).setMaxValue(20).setRequired(true))
-    .addChannelOption((o) => o.setName('channel').setDescription('Channel to host in (defaults to current)')),
+    .addIntegerOption((o) => o.setName('min_invites').setDescription('Minimum server invites required to enter (0 = none)').setMinValue(0).setMaxValue(100))
+    .addRoleOption((o) => o.setName('required_role').setDescription('Optional role required to enter'))
+    .addStringOption((o) =>
+      o
+        .setName('ping')
+        .setDescription('Optional ping when posting the giveaway')
+        .addChoices(
+          { name: 'No ping', value: 'none' },
+          { name: '@everyone', value: 'everyone' },
+          { name: '@here', value: 'here' }
+        )
+    )
+    .addStringOption((o) => o.setName('description').setDescription('Optional extra details or rules'))
+    .addChannelOption((o) => o.setName('channel').setDescription('Target channel (defaults to #🎉│giveaways)')),
+
+  new SlashCommandBuilder()
+    .setName('giveaway-list')
+    .setDescription('[Giveaway] List all active giveaways and entry counts'),
 
   new SlashCommandBuilder()
     .setName('giveaway-end')
@@ -166,6 +421,11 @@ export const allInOneCommands = [
     .setDescription('[Giveaway] Reroll a new winner for an ended giveaway')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((o) => o.setName('message_id').setDescription('Giveaway message ID').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('invites')
+    .setDescription('Check your or another member\'s server invite count')
+    .addUserOption((o) => o.setName('member').setDescription('Member to check (defaults to you)')),
 
   // ---- SAPPHIRE: Role Panels, Custom Embeds, Sticky Messages ----
   new SlashCommandBuilder()
@@ -186,7 +446,7 @@ export const allInOneCommands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addStringOption((o) => o.setName('title').setDescription('Embed title').setRequired(true))
     .addStringOption((o) => o.setName('description').setDescription('Embed body (use \\n for new lines)').setRequired(true))
-    .addStringOption((o) => o.setName('color').setDescription('Hex color e.g. #EB5B34'))
+    .addStringOption((o) => o.setName('color').setDescription('Hex color e.g. #47B840'))
     .addStringOption((o) => o.setName('footer').setDescription('Footer text'))
     .addStringOption((o) => o.setName('image').setDescription('Optional image URL'))
     .addChannelOption((o) => o.setName('channel').setDescription('Target channel (defaults to current)')),
@@ -203,7 +463,7 @@ export const allInOneCommands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
 ].map((c) => c.toJSON());
 
-async function sendModLog(guild, title, description, color = 0xeb5b34) {
+async function sendModLog(guild, title, description, color = 0x47b840) {
   if (!db.modlogChannelId || !guild) return;
   try {
     const ch = await guild.channels.fetch(db.modlogChannelId).catch(() => null);
@@ -216,26 +476,42 @@ async function sendModLog(guild, title, description, color = 0xeb5b34) {
 
 function buildGiveawayEmbed(gw, ended = false, winners = []) {
   const endSec = Math.floor(gw.endsAt / 1000);
+  const reqs = [];
+  if ((gw.minInvites || 0) > 0) reqs.push(`🎟️ At least **${gw.minInvites} server invite${gw.minInvites === 1 ? '' : 's'}**`);
+  if (gw.requiredRoleId) reqs.push(`🛡️ Role: <@&${gw.requiredRoleId}>`);
+  const reqBlock = reqs.length ? `\n• **Requirement:** ${reqs.join(' + ')}` : '';
+  const extraNote = gw.description ? `${gw.description}\n\n` : '';
   const desc = ended
-    ? `**Winner(s):** ${winners.length ? winners.map((id) => `<@${id}>`).join(', ') : 'No valid entries'}\n**Hosted by:** <@${gw.hostId}>\n**Total Entries:** ${gw.entries.length}`
-    : `Click **🎉 Join Giveaway** below to enter!\n\n• **Ends:** <t:${endSec}:R> (<t:${endSec}:f>)\n• **Winners:** ${gw.winnersCount}\n• **Hosted by:** <@${gw.hostId}>\n• **Entries:** ${gw.entries.length}`;
+    ? `${extraNote}**Winner(s):** ${winners.length ? winners.map((id) => `<@${id}>`).join(', ') : 'No valid entries'}\n**Hosted by:** <@${gw.hostId}>${reqBlock}\n**Total Entries:** ${(gw.entries || []).length}`
+    : `${extraNote}Click **🎉 Join Giveaway** below to enter!\n\n• **Ends:** <t:${endSec}:R> (<t:${endSec}:f>)\n• **Winners:** ${gw.winnersCount}${reqBlock}\n• **Hosted by:** <@${gw.hostId}>\n• **Entries:** ${(gw.entries || []).length}`;
   return new EmbedBuilder()
-    .setColor(ended ? 0x5865f2 : 0xeb5b34)
+    .setColor(ended ? 0x55aaff : 0x47b840)
     .setTitle(ended ? `🎉 Giveaway Ended — ${gw.prize}` : `🎉 GIVEAWAY — ${gw.prize}`)
     .setDescription(desc)
-    .setFooter({ text: ended ? `Ended · ID: ${gw.messageId}` : `Ends at · ID: ${gw.messageId}` })
+    .setFooter({ text: formatGiveawayFooter(gw, ended) })
     .setTimestamp(gw.endsAt);
 }
 
 function buildGiveawayRow(gw, ended = false) {
-  return new ActionRowBuilder().addComponents(
+  const count = (gw.entries || []).length;
+  const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`gw_join_${gw.messageId}`)
-      .setLabel(ended ? `Giveaway Ended (${gw.entries.length})` : `Join Giveaway (${gw.entries.length})`)
+      .setLabel(ended ? `Giveaway Ended (${count})` : `Join Giveaway (${count})`)
       .setEmoji('🎉')
       .setStyle(ended ? ButtonStyle.Secondary : ButtonStyle.Success)
       .setDisabled(ended)
   );
+  if (!ended) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId('gw_invites')
+        .setLabel('Check My Invites')
+        .setEmoji('🔎')
+        .setStyle(ButtonStyle.Secondary)
+    );
+  }
+  return row;
 }
 
 function pickRandomWinners(entries, count) {
@@ -252,9 +528,10 @@ async function finalizeGiveaway(client, messageId) {
   const gw = db.giveaways[messageId];
   if (!gw || gw.ended) return null;
   gw.ended = true;
-  const winners = pickRandomWinners(gw.entries, gw.winnersCount);
+  const winners = pickRandomWinners(gw.entries || [], gw.winnersCount || 1);
   gw.winners = winners;
   saveData();
+  scheduleRemoteGiveawaySync(client);
 
   try {
     const ch = await client.channels.fetch(gw.channelId).catch(() => null);
@@ -265,11 +542,17 @@ async function finalizeGiveaway(client, messageId) {
       }
       if (winners.length) {
         await ch.send({
-          content: `🎉 Congratulations ${winners.map((id) => `<@${id}>`).join(', ')}! You won **${gw.prize}**!`,
-          allowedMentions: { users: winners }
+          content: `🎉 Congratulations ${winners.map((id) => `<@${id}>`).join(', ')}! You won **${gw.prize}**! (Hosted by <@${gw.hostId}> — open a ticket to claim!)`,
+          allowedMentions: { users: [...new Set([...winners, gw.hostId].filter(Boolean))] }
         });
+        for (const wid of winners) {
+          const wUser = await client.users.fetch(wid).catch(() => null);
+          if (wUser) {
+            await wUser.send(`🎉 Congratulations! You won **${gw.prize}** in **VeltLauncher**! Open a ticket or DM staff to claim your prize.`).catch(() => {});
+          }
+        }
       } else {
-        await ch.send(`Giveaway for **${gw.prize}** ended with no entries.`);
+        await ch.send(`Giveaway for **${gw.prize}** ended with no valid entries.`);
       }
     }
   } catch (e) {
@@ -282,6 +565,29 @@ const spamTracker = new Map();
 const stickyCooldown = new Map();
 
 export function registerAllInOne(client) {
+  stateClientRef = client;
+
+  client.once('ready', async () => {
+    for (const g of client.guilds.cache.values()) {
+      await seedGuildInvites(g);
+    }
+    await hydrateRemoteGiveawayState(client).catch((e) =>
+      console.error('[GiveawayState] Hydrate error:', e.message)
+    );
+  });
+
+  client.on('inviteCreate', (invite) => {
+    if (!invite.guild) return;
+    const map = guildInviteCache.get(invite.guild.id) || new Map();
+    map.set(invite.code, { uses: invite.uses || 0, inviterId: invite.inviterId || invite.inviter?.id || null });
+    guildInviteCache.set(invite.guild.id, map);
+  });
+
+  client.on('inviteDelete', (invite) => {
+    if (!invite.guild) return;
+    guildInviteCache.get(invite.guild.id)?.delete(invite.code);
+  });
+
   // Poll giveaways every 10s so giveaways finish automatically even across restarts
   setInterval(() => {
     const now = Date.now();
@@ -292,8 +598,32 @@ export function registerAllInOne(client) {
     }
   }, 10_000);
 
-  // AutoRole + ModLog on member join/leave
+  // AutoRole + Invite Tracking + ModLog on member join/leave
   client.on('guildMemberAdd', async (member) => {
+    try {
+      const prevCache = guildInviteCache.get(member.guild.id) || new Map();
+      const freshInvites = await member.guild.invites.fetch().catch(() => null);
+      if (freshInvites) {
+        const nextCache = new Map();
+        let matchedInviter = null;
+        for (const inv of freshInvites.values()) {
+          const inviterId = inv.inviterId || inv.inviter?.id || null;
+          const prev = prevCache.get(inv.code);
+          const uses = inv.uses || 0;
+          if (!matchedInviter && inviterId && uses > (prev?.uses || 0)) {
+            matchedInviter = inviterId;
+          }
+          nextCache.set(inv.code, { uses, inviterId });
+        }
+        guildInviteCache.set(member.guild.id, nextCache);
+        if (matchedInviter && matchedInviter !== member.id) {
+          db.inviteStats[matchedInviter] = (db.inviteStats[matchedInviter] || 0) + 1;
+          saveData();
+          scheduleRemoteGiveawaySync(client);
+        }
+      }
+    } catch {}
+
     if (db.autoroleId) {
       const role = member.guild.roles.cache.get(db.autoroleId) || (await member.guild.roles.fetch(db.autoroleId).catch(() => null));
       if (role) await member.roles.add(role, 'VeltLauncher AutoRole').catch(() => {});
@@ -302,7 +632,7 @@ export function registerAllInOne(client) {
       member.guild,
       '📥 Member Joined',
       `${member} (\`${member.user.tag}\` · ID \`${member.id}\`)\nAccount created <t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`,
-      0x73d69a
+      0x47b840
     );
   });
 
@@ -311,7 +641,7 @@ export function registerAllInOne(client) {
       member.guild,
       '📤 Member Left',
       `**${member.user?.tag || member.id}** (ID \`${member.id}\`) left the server.`,
-      0xed4245
+      0xe53935
     );
   });
 
@@ -322,7 +652,7 @@ export function registerAllInOne(client) {
       message.guild,
       '🗑️ Message Deleted',
       `**Author:** ${message.author}\n**Channel:** ${message.channel}\n**Content:** ${message.content.slice(0, 900)}`,
-      0xed4245
+      0xe53935
     );
   });
 
@@ -333,7 +663,7 @@ export function registerAllInOne(client) {
       newMsg.guild,
       '✏️ Message Edited',
       `**Author:** ${newMsg.author}\n**Channel:** ${newMsg.channel}\n**Before:** ${(oldMsg.content || '—').slice(0, 400)}\n**After:** ${(newMsg.content || '—').slice(0, 400)}`,
-      0xeb5b34
+      0x47b840
     );
   });
 
@@ -367,7 +697,7 @@ export function registerAllInOne(client) {
             message.guild,
             '🍯 Anti-Spam Trap Triggered (Soft-Banned)',
             `**User:** ${offender.tag} (\`${offender.id}\`)\n**Channel:** ${message.channel}\n**Action:** Soft-banned (banned + purged last 1h of messages across server + immediately unbanned)\n**Message:** ${snippet}`,
-            0xed4245
+            0xe53935
           );
         } catch (err) {
           await message.member?.kick('VeltLauncher Anti-Spam Trap triggered').catch(() => {});
@@ -375,7 +705,7 @@ export function registerAllInOne(client) {
             message.guild,
             '🍯 Anti-Spam Trap Triggered (Kicked)',
             `**User:** ${offender.tag} (\`${offender.id}\`)\n**Channel:** ${message.channel}\n**Message:** ${snippet}\n**Note:** ${err.message}`,
-            0xed4245
+            0xe53935
           );
         }
         return;
@@ -404,7 +734,7 @@ export function registerAllInOne(client) {
       if (db.automod.antiInvite && /(discord\.gg\/|discord\.com\/invite\/|discordapp\.com\/invite\/)/i.test(content)) {
         await message.delete().catch(() => {});
         message.channel.send(`${message.author}, external Discord invite links are not allowed here.`).then((m) => setTimeout(() => m.delete().catch(() => {}), 5000)).catch(() => {});
-        sendModLog(message.guild, '🛡️ AutoMod: Invite Blocked', `Deleted invite link from ${message.author} in ${message.channel}`, 0xed4245);
+        sendModLog(message.guild, '🛡️ AutoMod: Invite Blocked', `Deleted invite link from ${message.author} in ${message.channel}`, 0xe53935);
         return;
       }
       if (db.automod.bannedWords.length > 0) {
@@ -413,7 +743,7 @@ export function registerAllInOne(client) {
         if (hit) {
           await message.delete().catch(() => {});
           message.channel.send(`${message.author}, please watch your language.`).then((m) => setTimeout(() => m.delete().catch(() => {}), 5000)).catch(() => {});
-          sendModLog(message.guild, '🛡️ AutoMod: Filtered Word', `Deleted message from ${message.author} in ${message.channel} (matched \`${hit}\`)`, 0xed4245);
+          sendModLog(message.guild, '🛡️ AutoMod: Filtered Word', `Deleted message from ${message.author} in ${message.channel} (matched \`${hit}\`)`, 0xe53935);
           return;
         }
       }
@@ -436,7 +766,7 @@ export function registerAllInOne(client) {
           await message.delete().catch(() => {});
           await message.member?.timeout(60_000, 'VeltLauncher AutoMod: Anti-Spam').catch(() => {});
           message.channel.send(`🛡️ ${message.author} was timed out for **1 minute** for spamming.`).then((m) => setTimeout(() => m.delete().catch(() => {}), 7000)).catch(() => {});
-          sendModLog(message.guild, '🛡️ AutoMod: Anti-Spam', `Timed out ${message.author} for 1m in ${message.channel}`, 0xed4245);
+          sendModLog(message.guild, '🛡️ AutoMod: Anti-Spam', `Timed out ${message.author} for 1m in ${message.channel}`, 0xe53935);
           return;
         }
       }
@@ -453,7 +783,7 @@ export function registerAllInOne(client) {
           if (old) await old.delete().catch(() => {});
         }
         const sent = await message.channel.send({
-          embeds: [new EmbedBuilder().setColor(0xeb5b34).setDescription(`📌 ${sticky.text}`)]
+          embeds: [new EmbedBuilder().setColor(0x47b840).setDescription(`📌 ${sticky.text}`)]
         }).catch(() => null);
         if (sent) {
           sticky.lastMessageId = sent.id;
@@ -467,24 +797,57 @@ export function registerAllInOne(client) {
 export async function handleAllInOneButton(interaction) {
   const { customId, guild, user } = interaction;
 
-  // Giveaway Join / Leave Button
+  // Check My Invites Button
+  if (customId === 'gw_invites') {
+    const count = await getMemberInviteCount(guild, user.id);
+    await interaction.reply({
+      content: `🔎 You currently have **${count} invite${count === 1 ? '' : 's'}** in **${guild.name}**.\nTip: Right-click the server name → **Invite People** to share your invite link!`,
+      ephemeral: true
+    });
+    return true;
+  }
+
+  // Giveaway Join / Leave Button (with invite & role eligibility checks)
   if (customId.startsWith('gw_join_')) {
     const msgId = customId.replace('gw_join_', '');
-    const gw = db.giveaways[msgId];
-    if (!gw || gw.ended) {
+    let gw = db.giveaways[msgId];
+    if (!gw) {
+      gw = parseGiveawayFromMessage(interaction.message);
+      if (gw) {
+        db.giveaways[gw.messageId] = gw;
+        saveData();
+      }
+    }
+    if (!gw || gw.ended || gw.endsAt <= Date.now()) {
+      if (gw && !gw.ended && gw.endsAt <= Date.now()) {
+        finalizeGiveaway(interaction.client, gw.messageId).catch(() => {});
+      }
       await interaction.reply({ content: 'This giveaway has already ended.', ephemeral: true });
       return true;
     }
+    gw.entries = gw.entries || [];
     const idx = gw.entries.indexOf(user.id);
     let replyText;
     if (idx === -1) {
+      const inviteCount = (gw.minInvites || 0) > 0 ? await getMemberInviteCount(guild, user.id) : 0;
+      let memberRoleIds = [];
+      if (gw.requiredRoleId) {
+        const member = await guild.members.fetch(user.id).catch(() => null);
+        memberRoleIds = member ? [...member.roles.cache.keys()] : [];
+      }
+      const check = checkGiveawayEligibility({ gw, inviteCount, memberRoleIds });
+      if (!check.ok) {
+        await interaction.reply({ content: `❌ ${check.reason}`, ephemeral: true });
+        return true;
+      }
       gw.entries.push(user.id);
-      replyText = `🎉 You entered the giveaway for **${gw.prize}**! Good luck!`;
+      replyText = `🎉 You entered the giveaway for **${gw.prize}**!${(gw.minInvites || 0) > 0 ? ` (${inviteCount}/${gw.minInvites} invites verified ✅)` : ''} Good luck!`;
     } else {
       gw.entries.splice(idx, 1);
       replyText = `You left the giveaway for **${gw.prize}**.`;
     }
     saveData();
+    scheduleRemoteGiveawaySync(interaction.client);
     await interaction.update({ embeds: [buildGiveawayEmbed(gw, false)], components: [buildGiveawayRow(gw, false)] });
     await interaction.followUp({ content: replyText, ephemeral: true });
     return true;
@@ -524,7 +887,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const count = db.warnings[user.id].length;
     await user.send(`⚠️ You were warned in **${guild.name}**: ${reason} (Total warnings: ${count})`).catch(() => {});
     await interaction.reply({ content: `⚠️ Warned **${user.tag}** (${count} total warning${count === 1 ? '' : 's'}): *${reason}*` });
-    sendModLog(guild, '⚠️ Member Warned', `**User:** ${user}\n**By:** ${interaction.user}\n**Reason:** ${reason}\n**Total Warnings:** ${count}`, 0xeb5b34);
+    sendModLog(guild, '⚠️ Member Warned', `**User:** ${user}\n**By:** ${interaction.user}\n**Reason:** ${reason}\n**Total Warnings:** ${count}`, 0x47b840);
     return true;
   }
 
@@ -533,7 +896,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const list = db.warnings[user.id] || [];
     const lines = list.map((w, i) => `**#${i + 1}** — ${w.reason} *(by <@${w.by}> · <t:${Math.floor(w.at / 1000)}:R>)*`);
     const embed = new EmbedBuilder()
-      .setColor(0xeb5b34)
+      .setColor(0x47b840)
       .setTitle(`⚠️ Warnings for ${user.tag}`)
       .setDescription(lines.length ? lines.join('\n') : 'No warnings on record.');
     await interaction.reply({ embeds: [embed], ephemeral: true });
@@ -554,7 +917,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const reason = interaction.options.getString('reason') || 'Unbanned via VeltLauncher';
     await guild.members.unban(uid, reason);
     await interaction.reply({ content: `✅ Unbanned user ID \`${uid}\` (${reason}).` });
-    sendModLog(guild, '✅ Member Unbanned', `**User ID:** \`${uid}\`\n**By:** ${interaction.user}\n**Reason:** ${reason}`, 0x73d69a);
+    sendModLog(guild, '✅ Member Unbanned', `**User ID:** \`${uid}\`\n**By:** ${interaction.user}\n**Reason:** ${reason}`, 0x47b840);
     return true;
   }
 
@@ -589,7 +952,7 @@ export async function handleAllInOneCommand(interaction, client) {
     const warns = (db.warnings[user.id] || []).length;
     const roles = member ? member.roles.cache.filter((r) => r.id !== guild.id).map((r) => `${r}`).slice(0, 15).join(' ') || 'None' : '—';
     const embed = new EmbedBuilder()
-      .setColor(0xeb5b34)
+      .setColor(0x47b840)
       .setTitle(`👤 ${user.tag}`)
       .setThumbnail(user.displayAvatarURL({ size: 256 }))
       .addFields(
@@ -646,7 +1009,7 @@ export async function handleAllInOneCommand(interaction, client) {
     if (remW) db.automod.bannedWords = db.automod.bannedWords.filter((w) => w !== remW.toLowerCase());
     saveData();
     const embed = new EmbedBuilder()
-      .setColor(0xeb5b34)
+      .setColor(0x47b840)
       .setTitle('🛡️ VeltLauncher AutoMod Settings')
       .addFields(
         { name: 'Anti-Invite', value: db.automod.antiInvite ? '✅ ON' : '❌ OFF', inline: true },
@@ -662,29 +1025,78 @@ export async function handleAllInOneCommand(interaction, client) {
     const prize = interaction.options.getString('prize', true);
     const durStr = interaction.options.getString('duration', true);
     const winnersCount = interaction.options.getInteger('winners', true);
-    const ch = interaction.options.getChannel('channel') || interaction.channel;
+    const minInvites = interaction.options.getInteger('min_invites') || 0;
+    const requiredRole = interaction.options.getRole('required_role');
+    const ping = interaction.options.getString('ping') || 'none';
+    const description = interaction.options.getString('description')?.replace(/\\n/g, '\n') || null;
+    const ch = interaction.options.getChannel('channel') || (await ensureGiveawaysChannel(guild, client.user.id));
     const ms = parseDurationMs(durStr);
     if (!ms || ms < 5000) {
-      await interaction.reply({ content: 'Invalid duration. Use formats like `30s`, `10m`, `2h`, `3d`.', ephemeral: true });
+      await interaction.reply({ content: 'Invalid duration. Use formats like `30s`, `10m`, `12h`, `2d`, `7d`.', ephemeral: true });
       return true;
     }
     const gw = {
       messageId: 'pending',
       channelId: ch.id,
       prize,
+      description,
       winnersCount,
+      minInvites,
+      requiredRoleId: requiredRole?.id || null,
       hostId: interaction.user.id,
       endsAt: Date.now() + ms,
       entries: [],
       ended: false,
       winners: []
     };
-    const msg = await ch.send({ embeds: [buildGiveawayEmbed(gw, false)], components: [buildGiveawayRow(gw, false)] });
+    const content =
+      ping === 'everyone'
+        ? `@everyone 🎉 **NEW GIVEAWAY — ${prize}!**`
+        : ping === 'here'
+          ? `@here 🎉 **NEW GIVEAWAY — ${prize}!**`
+          : undefined;
+    const allowedMentions =
+      ping === 'everyone' || ping === 'here' ? { parse: ['everyone'] } : undefined;
+    const msg = await ch.send({
+      content,
+      allowedMentions,
+      embeds: [buildGiveawayEmbed(gw, false)],
+      components: [buildGiveawayRow(gw, false)]
+    });
     gw.messageId = msg.id;
-    await msg.edit({ embeds: [buildGiveawayEmbed(gw, false)], components: [buildGiveawayRow(gw, false)] });
+    await msg.edit({
+      content,
+      allowedMentions,
+      embeds: [buildGiveawayEmbed(gw, false)],
+      components: [buildGiveawayRow(gw, false)]
+    });
     db.giveaways[msg.id] = gw;
     saveData();
-    await interaction.reply({ content: `🎉 Giveaway started in ${ch}! (Message ID: \`${msg.id}\`)`, ephemeral: true });
+    scheduleRemoteGiveawaySync(client);
+    await interaction.reply({
+      content: `🎉 Giveaway started in ${ch}! (ID: \`${msg.id}\`${minInvites > 0 ? ` · Min ${minInvites} invites` : ''})`,
+      ephemeral: true
+    });
+    return true;
+  }
+
+  if (commandName === 'giveaway-list') {
+    const active = Object.values(db.giveaways)
+      .filter((gw) => gw && !gw.ended && gw.endsAt > Date.now())
+      .sort((a, b) => a.endsAt - b.endsAt);
+    if (!active.length) {
+      await interaction.reply({ content: 'No active giveaways right now.', ephemeral: true });
+      return true;
+    }
+    const lines = active.map((gw) => {
+      const req = (gw.minInvites || 0) > 0 ? ` · Min **${gw.minInvites}** invites` : '';
+      return `• **${gw.prize}** in <#${gw.channelId}> — **${(gw.entries || []).length}** entries${req} · Ends <t:${Math.floor(gw.endsAt / 1000)}:R>\n  ID: \`${gw.messageId}\``;
+    });
+    const embed = new EmbedBuilder()
+      .setColor(0x47b840)
+      .setTitle(`🎉 Active Giveaways (${active.length})`)
+      .setDescription(lines.join('\n\n'));
+    await interaction.reply({ embeds: [embed], ephemeral: true });
     return true;
   }
 
@@ -702,11 +1114,16 @@ export async function handleAllInOneCommand(interaction, client) {
   if (commandName === 'giveaway-reroll') {
     const msgId = interaction.options.getString('message_id', true).trim();
     const gw = db.giveaways[msgId];
-    if (!gw || !gw.entries.length) {
+    if (!gw || !(gw.entries || []).length) {
       await interaction.reply({ content: 'Giveaway not found or has no entries to reroll.', ephemeral: true });
       return true;
     }
-    const winners = pickRandomWinners(gw.entries, gw.winnersCount);
+    const prevWinners = new Set(gw.winners || []);
+    const freshPool = gw.entries.filter((id) => !prevWinners.has(id));
+    const winners = pickRandomWinners(freshPool.length ? freshPool : gw.entries, gw.winnersCount || 1);
+    gw.winners = [...new Set([...(gw.winners || []), ...winners])];
+    saveData();
+    scheduleRemoteGiveawaySync(client);
     const ch = await client.channels.fetch(gw.channelId).catch(() => null);
     if (ch && ch.type === ChannelType.GuildText) {
       await ch.send({
@@ -715,6 +1132,18 @@ export async function handleAllInOneCommand(interaction, client) {
       });
     }
     await interaction.reply({ content: `✅ Rerolled winner(s) for \`${msgId}\`.`, ephemeral: true });
+    return true;
+  }
+
+  if (commandName === 'invites') {
+    const target = interaction.options.getUser('member') || interaction.user;
+    const count = await getMemberInviteCount(guild, target.id);
+    const embed = new EmbedBuilder()
+      .setColor(0x47b840)
+      .setTitle(`🎟️ Invites — ${target.tag}`)
+      .setDescription(`${target} currently has **${count} invite${count === 1 ? '' : 's'}** in **${guild.name}**.`)
+      .setThumbnail(target.displayAvatarURL({ size: 128 }));
+    await interaction.reply({ embeds: [embed], ephemeral: true });
     return true;
   }
 
@@ -728,7 +1157,7 @@ export async function handleAllInOneCommand(interaction, client) {
       roles.map((r) => new ButtonBuilder().setCustomId(`rolebtn_${r.id}`).setLabel(r.name).setStyle(ButtonStyle.Secondary))
     );
     const embed = new EmbedBuilder()
-      .setColor(0xeb5b34)
+      .setColor(0x47b840)
       .setTitle(title)
       .setDescription(desc)
       .setFooter({ text: 'Click a button below to add or remove a role' });
@@ -740,13 +1169,13 @@ export async function handleAllInOneCommand(interaction, client) {
   if (commandName === 'embed') {
     const title = interaction.options.getString('title', true);
     const desc = interaction.options.getString('description', true).replace(/\\n/g, '\n');
-    const colorHex = interaction.options.getString('color') || '#EB5B34';
+    const colorHex = interaction.options.getString('color') || '#47B840';
     const footer = interaction.options.getString('footer');
     const image = interaction.options.getString('image');
     const ch = interaction.options.getChannel('channel') || interaction.channel;
     const colorNum = parseInt(colorHex.replace('#', ''), 16);
     const embed = new EmbedBuilder()
-      .setColor(Number.isNaN(colorNum) ? 0xeb5b34 : colorNum)
+      .setColor(Number.isNaN(colorNum) ? 0x47b840 : colorNum)
       .setTitle(title)
       .setDescription(desc)
       .setTimestamp();
@@ -760,7 +1189,7 @@ export async function handleAllInOneCommand(interaction, client) {
   if (commandName === 'sticky-set') {
     const text = interaction.options.getString('message', true);
     const sent = await interaction.channel.send({
-      embeds: [new EmbedBuilder().setColor(0xeb5b34).setDescription(`📌 ${text}`)]
+      embeds: [new EmbedBuilder().setColor(0x47b840).setDescription(`📌 ${text}`)]
     });
     db.stickies[interaction.channel.id] = { text, lastMessageId: sent.id };
     saveData();
