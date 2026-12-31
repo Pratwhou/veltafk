@@ -28,6 +28,7 @@ import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelPromise
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.channel.socket.nio.NioDatagramChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -235,7 +236,21 @@ class BedrockClientEngine(
 
     private var stats = PlayerStats()
     private val tabPlayers = ConcurrentHashMap<UUID, OnlinePlayer>()
-    private val entities = ConcurrentHashMap<Long, RadarEntity>()
+    private class MutableTrackedEntity(
+        val id: Int,
+        val name: String,
+        val isPlayer: Boolean,
+        val hostile: Boolean,
+        @Volatile var x: Double,
+        @Volatile var y: Double,
+        @Volatile var z: Double
+    ) {
+        fun toRadarEntity(): RadarEntity = RadarEntity(id, name, isPlayer, hostile, x, y, z)
+    }
+
+    private val entities = ConcurrentHashMap<Long, MutableTrackedEntity>()
+    private var consecutiveReconnectFailures = 0
+    private val maxTrackedMobs = 48
     private val uniqueToRuntimeId = ConcurrentHashMap<Long, Long>()
     private val nearbySeenPlayers = ConcurrentHashMap<Long, Long>()
     private val nearbyInRange = ConcurrentHashMap.newKeySet<Long>()
@@ -306,7 +321,7 @@ class BedrockClientEngine(
     fun setRadarPaused(paused: Boolean) {
         radarPaused = paused
         if (!paused && isConnected) {
-            callbacks.onEntities(entities.values.toList())
+            callbacks.onEntities(entities.values.map { it.toRadarEntity() })
             emitMinimap()
         }
     }
@@ -711,13 +726,31 @@ class BedrockClientEngine(
                     })
                     .connect(remoteAddr)
                     .syncUninterruptibly()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 callbacks.onMsaCode(null)
                 val msg = e.message ?: e.javaClass.simpleName
                 log("ERR", "Bedrock connect failed: $msg")
                 callbacks.onChat(ChatLine(plain = "Bedrock Error: $msg", isSystem = true, isError = true))
-                callbacks.onStateChanged(ConnectionState.DISCONNECTED, msg)
                 cleanupNetty()
+                if (!manualDisconnect && !lowHpTriggered && afkSettings.autoReconnect && currentServer != null) {
+                    val baseDelay = afkSettings.reconnectDelaySec.coerceIn(3, 120)
+                    val backoffMult = (1 shl consecutiveReconnectFailures.coerceAtMost(3))
+                    val delaySec = (baseDelay * backoffMult).coerceAtMost(60)
+                    consecutiveReconnectFailures++
+                    callbacks.onStateChanged(ConnectionState.RECONNECTING, "Retrying in ${delaySec}s ($msg)")
+                    reconnectJob?.cancel()
+                    reconnectJob = scope.launch {
+                        delay(delaySec * 1000L)
+                        val srv = currentServer
+                        if (!manualDisconnect && !lowHpTriggered && srv != null) {
+                            connect(srv, afkSettings, forceFreshAuth = false)
+                        }
+                    }
+                } else {
+                    callbacks.onStateChanged(ConnectionState.DISCONNECTED, msg)
+                }
             }
         }
     }
@@ -1089,7 +1122,7 @@ class BedrockClientEngine(
                     uniqueToRuntimeId[packet.uniqueEntityId] = rid
                     val pos = packet.position
                     val name = stripMinecraftCodes(packet.username.orEmpty()).trim().ifBlank { "Player" }
-                    entities[rid] = RadarEntity(
+                    entities[rid] = MutableTrackedEntity(
                         id = rid.toInt(),
                         name = name,
                         isPlayer = true,
@@ -1104,14 +1137,27 @@ class BedrockClientEngine(
 
             override fun handle(packet: AddEntityPacket): PacketSignal {
                 val ident = packet.identifier.orEmpty().lowercase()
-                if (ident == "minecraft:item" || ident == "minecraft:xp_orb" || ident == "minecraft:arrow") {
+                if (ident == "minecraft:item" ||
+                    ident == "minecraft:xp_orb" ||
+                    ident == "minecraft:arrow" ||
+                    ident == "minecraft:falling_block" ||
+                    ident == "minecraft:area_effect_cloud" ||
+                    ident == "minecraft:xp_bottle" ||
+                    ident == "minecraft:snowball" ||
+                    ident == "minecraft:egg" ||
+                    ident == "minecraft:fireworks_rocket"
+                ) {
                     return PacketSignal.HANDLED
                 }
+                if (entities.size >= maxTrackedMobs) return PacketSignal.HANDLED
+                val pos = packet.position
+                val dx = pos.x.toDouble() - stats.x
+                val dz = pos.z.toDouble() - stats.z
+                if (dx * dx + dz * dz > 40.0 * 40.0) return PacketSignal.HANDLED
                 val rid = packet.runtimeEntityId
                 uniqueToRuntimeId[packet.uniqueEntityId] = rid
-                val pos = packet.position
                 val cleanName = ident.removePrefix("minecraft:").replace('_', ' ').ifBlank { "entity" }
-                entities[rid] = RadarEntity(
+                entities[rid] = MutableTrackedEntity(
                     id = rid.toInt(),
                     name = cleanName,
                     isPlayer = false,
@@ -1124,25 +1170,23 @@ class BedrockClientEngine(
             }
 
             override fun handle(packet: MoveEntityAbsolutePacket): PacketSignal {
-                val rid = packet.runtimeEntityId
-                val cur = entities[rid]
+                val cur = entities[packet.runtimeEntityId]
                 if (cur != null) {
                     val p = packet.position
-                    entities[rid] = cur.copy(x = p.x.toDouble(), y = p.y.toDouble(), z = p.z.toDouble())
+                    cur.x = p.x.toDouble()
+                    cur.y = p.y.toDouble()
+                    cur.z = p.z.toDouble()
                 }
                 return PacketSignal.HANDLED
             }
 
             override fun handle(packet: MoveEntityDeltaPacket): PacketSignal {
-                val rid = packet.runtimeEntityId
-                val cur = entities[rid]
+                val cur = entities[packet.runtimeEntityId]
                 if (cur != null) {
                     val flags = packet.flags
-                    entities[rid] = cur.copy(
-                        x = if (flags.contains(MoveEntityDeltaPacket.Flag.HAS_X)) packet.x.toDouble() else cur.x,
-                        y = if (flags.contains(MoveEntityDeltaPacket.Flag.HAS_Y)) packet.y.toDouble() else cur.y,
-                        z = if (flags.contains(MoveEntityDeltaPacket.Flag.HAS_Z)) packet.z.toDouble() else cur.z
-                    )
+                    if (flags.contains(MoveEntityDeltaPacket.Flag.HAS_X)) cur.x = packet.x.toDouble()
+                    if (flags.contains(MoveEntityDeltaPacket.Flag.HAS_Y)) cur.y = packet.y.toDouble()
+                    if (flags.contains(MoveEntityDeltaPacket.Flag.HAS_Z)) cur.z = packet.z.toDouble()
                 }
                 return PacketSignal.HANDLED
             }
@@ -1479,11 +1523,9 @@ class BedrockClientEngine(
                 } else {
                     val cur = entities[packet.runtimeEntityId]
                     if (cur != null) {
-                        entities[packet.runtimeEntityId] = cur.copy(
-                            x = pos.x.toDouble(),
-                            y = pos.y.toDouble(),
-                            z = pos.z.toDouble()
-                        )
+                        cur.x = pos.x.toDouble()
+                        cur.y = pos.y.toDouble()
+                        cur.z = pos.z.toDouble()
                     }
                 }
                 return PacketSignal.HANDLED
@@ -1528,7 +1570,9 @@ class BedrockClientEngine(
         }
         if (afkSettings.autoReconnect) {
             val baseDelay = afkSettings.reconnectDelaySec.coerceIn(3, 120)
-            val delaySec = if (isDuplicateLogin) maxOf(baseDelay, 35) else baseDelay
+            val backoffMult = (1 shl consecutiveReconnectFailures.coerceAtMost(3))
+            val delaySec = if (isDuplicateLogin) maxOf(baseDelay, 35) else (baseDelay * backoffMult).coerceAtMost(60)
+            consecutiveReconnectFailures++
             val statusMsg = if (isDuplicateLogin) {
                 "Server reports account already logged in (waiting ${delaySec}s for ghost session to clear)..."
             } else {
@@ -1540,7 +1584,7 @@ class BedrockClientEngine(
             reconnectJob = scope.launch {
                 delay(delaySec * 1000L)
                 val srv = currentServer
-                if (!manualDisconnect && srv != null) {
+                if (!manualDisconnect && !lowHpTriggered && srv != null) {
                     connect(srv, afkSettings, forceFreshAuth = false)
                 }
             }
@@ -2743,11 +2787,12 @@ class BedrockClientEngine(
 
     private fun startLoops() {
         stopLoops()
+        consecutiveReconnectFailures = 0
         radarJob = scope.launch {
             while (isActive) {
-                delay(500L)
+                delay(1000L)
                 if (!radarPaused && isConnected) {
-                    val entList = entities.values.toList()
+                    val entList = entities.values.map { it.toRadarEntity() }
                     callbacks.onEntities(entList)
                     logNearbyInteractions(entList)
                     emitMinimap()

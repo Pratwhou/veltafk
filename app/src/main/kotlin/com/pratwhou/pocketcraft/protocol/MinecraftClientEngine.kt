@@ -22,6 +22,7 @@ import com.pratwhou.pocketcraft.model.ServerEntry
 import com.pratwhou.pocketcraft.model.ServerFormPrompt
 import io.netty.buffer.Unpooled
 import org.cloudburstmc.math.vector.Vector3i
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -197,7 +198,21 @@ class MinecraftClientEngine(
 
     private var stats = PlayerStats()
     private val tabPlayers = ConcurrentHashMap<UUID, OnlinePlayer>()
-    private val entities = ConcurrentHashMap<Int, RadarEntity>()
+    private class MutableTrackedEntity(
+        val id: Int,
+        val name: String,
+        val isPlayer: Boolean,
+        val hostile: Boolean,
+        @Volatile var x: Double,
+        @Volatile var y: Double,
+        @Volatile var z: Double
+    ) {
+        fun toRadarEntity(): RadarEntity = RadarEntity(id, name, isPlayer, hostile, x, y, z)
+    }
+
+    private val entities = ConcurrentHashMap<Int, MutableTrackedEntity>()
+    private var consecutiveReconnectFailures = 0
+    private val maxTrackedMobs = 48
     private val chunkColumns = ConcurrentHashMap<Long, ChunkColumn>()
     private val javaAirStates = ConcurrentHashMap.newKeySet<Int>().apply { add(0) }
     private val nearbySeenPlayers = ConcurrentHashMap<Int, Long>()
@@ -373,7 +388,7 @@ class MinecraftClientEngine(
         radarPaused = paused
         bedrockEngine.setRadarPaused(paused)
         if (!paused && session?.isConnected == true) {
-            callbacks.onEntities(entities.values.toList())
+            callbacks.onEntities(entities.values.map { it.toRadarEntity() })
             emitMinimap()
         }
     }
@@ -467,7 +482,7 @@ class MinecraftClientEngine(
                     .setProtocol(protocol)
                     .create()
                 tcp.setFlag(BuiltinFlags.ATTEMPT_SRV_RESOLVE, false)
-                tcp.setFlag(BuiltinFlags.READ_TIMEOUT, 60)
+                tcp.setFlag(BuiltinFlags.READ_TIMEOUT, 90)
                 tcp.setFlag(BuiltinFlags.WRITE_TIMEOUT, 30)
                 session = tcp
 
@@ -501,7 +516,10 @@ class MinecraftClientEngine(
                         }
 
                         if (afkSettings.autoReconnect) {
-                            val delaySec = afkSettings.reconnectDelaySec.coerceIn(3, 120)
+                            val baseDelay = afkSettings.reconnectDelaySec.coerceIn(3, 120)
+                            val backoffMult = (1 shl consecutiveReconnectFailures.coerceAtMost(3))
+                            val delaySec = (baseDelay * backoffMult).coerceAtMost(60)
+                            consecutiveReconnectFailures++
                             callbacks.onStateChanged(
                                 ConnectionState.RECONNECTING,
                                 "Reconnecting in ${delaySec}s ($reasonText)"
@@ -521,11 +539,33 @@ class MinecraftClientEngine(
                 })
 
                 tcp.connect(true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 callbacks.onMsaCode(null)
                 val msg = e.message ?: e.javaClass.simpleName
+                log("ERR", "Java connect failed: $msg")
                 callbacks.onChat(ChatLine(plain = "Error: $msg", isSystem = true, isError = true))
-                callbacks.onStateChanged(ConnectionState.DISCONNECTED, msg)
+                if (!manualDisconnect && !lowHpTriggered && afkSettings.autoReconnect && currentServer != null) {
+                    val baseDelay = afkSettings.reconnectDelaySec.coerceIn(3, 120)
+                    val backoffMult = (1 shl consecutiveReconnectFailures.coerceAtMost(3))
+                    val delaySec = (baseDelay * backoffMult).coerceAtMost(60)
+                    consecutiveReconnectFailures++
+                    callbacks.onStateChanged(
+                        ConnectionState.RECONNECTING,
+                        "Retrying in ${delaySec}s ($msg)"
+                    )
+                    reconnectJob?.cancel()
+                    reconnectJob = scope.launch {
+                        delay(delaySec * 1000L)
+                        val srv = currentServer
+                        if (!manualDisconnect && !lowHpTriggered && srv != null) {
+                            connect(srv, afkSettings, forceFreshAuth = false)
+                        }
+                    }
+                } else {
+                    callbacks.onStateChanged(ConnectionState.DISCONNECTED, msg)
+                }
             }
         }
     }
@@ -554,11 +594,12 @@ class MinecraftClientEngine(
 
     private fun startLoops() {
         stopLoops()
+        consecutiveReconnectFailures = 0
         radarJob = scope.launch {
             while (isActive) {
-                delay(500L)
+                delay(1000L)
                 if (!radarPaused && session?.isConnected == true) {
-                    val entList = entities.values.toList()
+                    val entList = entities.values.map { it.toRadarEntity() }
                     callbacks.onEntities(entList)
                     logNearbyInteractions(entList)
                     emitMinimap()
@@ -1431,14 +1472,33 @@ class MinecraftClientEngine(
 
             is ClientboundAddEntityPacket -> {
                 val type = packet.type
-                if (type == EntityType.ITEM || type == EntityType.EXPERIENCE_ORB || type == EntityType.ARROW) return
+                if (type == EntityType.ITEM ||
+                    type == EntityType.EXPERIENCE_ORB ||
+                    type == EntityType.ARROW ||
+                    type == EntityType.FALLING_BLOCK ||
+                    type == EntityType.AREA_EFFECT_CLOUD ||
+                    type == EntityType.EXPERIENCE_BOTTLE ||
+                    type == EntityType.SNOWBALL ||
+                    type == EntityType.EGG ||
+                    type == EntityType.FIREWORK_ROCKET ||
+                    type == EntityType.MARKER ||
+                    type == EntityType.TEXT_DISPLAY ||
+                    type == EntityType.ITEM_DISPLAY ||
+                    type == EntityType.BLOCK_DISPLAY
+                ) return
                 val isPlayer = type == EntityType.PLAYER
+                if (!isPlayer) {
+                    if (entities.size >= maxTrackedMobs) return
+                    val dx = packet.x - stats.x
+                    val dz = packet.z - stats.z
+                    if (dx * dx + dz * dz > 40.0 * 40.0) return
+                }
                 val resolvedName = if (isPlayer) {
                     tabPlayers[packet.uuid]?.name?.takeIf { it.isNotBlank() } ?: "Player"
                 } else {
                     type.name.lowercase().replace('_', ' ')
                 }
-                entities[packet.entityId] = RadarEntity(
+                entities[packet.entityId] = MutableTrackedEntity(
                     id = packet.entityId,
                     name = resolvedName,
                     isPlayer = isPlayer,
@@ -1451,28 +1511,26 @@ class MinecraftClientEngine(
 
             is ClientboundMoveEntityPosPacket -> {
                 entities[packet.entityId]?.let { cur ->
-                    entities[packet.entityId] = cur.copy(
-                        x = cur.x + packet.moveX,
-                        y = cur.y + packet.moveY,
-                        z = cur.z + packet.moveZ
-                    )
+                    cur.x += packet.moveX
+                    cur.y += packet.moveY
+                    cur.z += packet.moveZ
                 }
             }
 
             is ClientboundMoveEntityPosRotPacket -> {
                 entities[packet.entityId]?.let { cur ->
-                    entities[packet.entityId] = cur.copy(
-                        x = cur.x + packet.moveX,
-                        y = cur.y + packet.moveY,
-                        z = cur.z + packet.moveZ
-                    )
+                    cur.x += packet.moveX
+                    cur.y += packet.moveY
+                    cur.z += packet.moveZ
                 }
             }
 
             is ClientboundTeleportEntityPacket -> {
                 entities[packet.id]?.let { cur ->
                     val p = packet.position
-                    entities[packet.id] = cur.copy(x = p.x, y = p.y, z = p.z)
+                    cur.x = p.x
+                    cur.y = p.y
+                    cur.z = p.z
                 }
             }
 
