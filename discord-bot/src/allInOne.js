@@ -954,7 +954,11 @@ export function registerAllInOne(client) {
         saveData();
         const newLvl = levelFromXp(rec.xp);
         if (newLvl > oldLvl && db.xpConfig?.announceLevelUp !== false) {
-          message.channel
+          const targetCh =
+            (db.xpConfig?.levelUpChannelId && message.guild.channels.cache.get(db.xpConfig.levelUpChannelId)) ||
+            message.guild.channels.cache.find((c) => c.isTextBased() && typeof c.name === 'string' && c.name.toLowerCase().includes('command')) ||
+            message.channel;
+          targetCh
             .send({
               embeds: [
                 new EmbedBuilder()
