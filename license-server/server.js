@@ -56,12 +56,84 @@ function loadDb() {
 }
 
 let db = loadDb();
+let remoteRestoreComplete = false;
+let remoteSyncTimer = null;
+
+async function syncDbToRemote() {
+  if (!BOT_INTERNAL_URL || !remoteRestoreComplete) return;
+  try {
+    await fetch(`${BOT_INTERNAL_URL}/internal/licenses-backup`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Secret': ADMIN_SECRET
+      },
+      body: JSON.stringify({
+        keys: db.keys,
+        auditLog: db.auditLog,
+        updatedAt: db.updatedAt || Date.now(),
+        allowEmpty: true
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch (err) {
+    console.error('[DB] Remote backup sync failed:', err?.message || err);
+  }
+}
+
+async function restoreDbFromRemote() {
+  if (!BOT_INTERNAL_URL) {
+    remoteRestoreComplete = true;
+    return;
+  }
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(`${BOT_INTERNAL_URL}/internal/licenses-backup`, {
+        headers: { 'X-Admin-Secret': ADMIN_SECRET },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const remote = data?.backup;
+        if (remote && Array.isArray(remote.keys)) {
+          const localUpdated = Number(db.updatedAt || 0);
+          const remoteUpdated = Number(remote.updatedAt || 0);
+          if (remote.keys.length > 0 && (db.keys.length === 0 || remoteUpdated >= localUpdated)) {
+            db = {
+              keys: remote.keys,
+              auditLog: Array.isArray(remote.auditLog) ? remote.auditLog : db.auditLog,
+              updatedAt: remoteUpdated || Date.now()
+            };
+            fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+            console.log(`[DB] Restored ${db.keys.length} license key(s) from HeavyCore persistent backup.`);
+          } else if (db.keys.length > 0 && remote.keys.length === 0) {
+            remoteRestoreComplete = true;
+            await syncDbToRemote();
+          }
+        }
+        remoteRestoreComplete = true;
+        return;
+      }
+    } catch (err) {
+      console.error(`[DB] Remote restore attempt ${attempt} failed:`, err?.message || err);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  remoteRestoreComplete = true;
+}
 
 function saveDb() {
+  db.updatedAt = Date.now();
   try {
     fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
   } catch (e) {
     console.error('[DB] Save error:', e.message);
+  }
+  if (BOT_INTERNAL_URL && remoteRestoreComplete) {
+    clearTimeout(remoteSyncTimer);
+    remoteSyncTimer = setTimeout(() => {
+      syncDbToRemote().catch(() => {});
+    }, 400);
   }
 }
 
@@ -667,11 +739,13 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[VeltLauncher License] Running on http://localhost:${PORT}`);
-  if (BOT_INTERNAL_URL) {
-    setInterval(() => {
-      fetch(`${BOT_INTERNAL_URL}/`).catch(() => {});
-    }, 4 * 60 * 1000);
-  }
+restoreDbFromRemote().finally(() => {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[VeltLauncher License] Running on http://localhost:${PORT} (${db.keys.length} keys loaded)`);
+    if (BOT_INTERNAL_URL) {
+      setInterval(() => {
+        fetch(`${BOT_INTERNAL_URL}/`).catch(() => {});
+      }, 4 * 60 * 1000);
+    }
+  });
 });

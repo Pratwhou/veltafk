@@ -2118,6 +2118,59 @@ if (process.env.PORT) {
         }
       }
 
+      if ((req.method === 'GET' || req.method === 'PUT') && reqPath === '/internal/licenses-backup') {
+        const secret = String(req.headers['x-admin-secret'] || '').trim();
+        if (secret !== LICENSE_ADMIN_SECRET) {
+          return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+        const backupDir = path.join(process.cwd(), 'data');
+        const backupFile = path.join(backupDir, 'licenses-backup.json');
+        fs.mkdirSync(backupDir, { recursive: true });
+
+        if (req.method === 'GET') {
+          try {
+            if (fs.existsSync(backupFile)) {
+              const parsed = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+              return sendJson(res, 200, { ok: true, backup: parsed });
+            }
+            return sendJson(res, 200, { ok: true, backup: { keys: [], auditLog: [], updatedAt: 0 } });
+          } catch (err) {
+            return sendJson(res, 500, { ok: false, error: err?.message || 'Failed to read backup' });
+          }
+        }
+
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+        if (!Array.isArray(body?.keys)) {
+          return sendJson(res, 400, { ok: false, error: 'Missing keys array.' });
+        }
+        try {
+          let existingKeys = 0;
+          if (fs.existsSync(backupFile)) {
+            const cur = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+            existingKeys = Array.isArray(cur?.keys) ? cur.keys.length : 0;
+          }
+          if (existingKeys > 0 && body.keys.length === 0 && !body.allowEmpty) {
+            return sendJson(res, 409, { ok: false, error: 'Refusing to overwrite non-empty backup with empty keys.' });
+          }
+          const payload = {
+            keys: body.keys,
+            auditLog: Array.isArray(body.auditLog) ? body.auditLog.slice(0, 100) : [],
+            updatedAt: Number(body.updatedAt) || Date.now()
+          };
+          const tmpFile = `${backupFile}.tmp`;
+          fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2));
+          fs.renameSync(tmpFile, backupFile);
+          return sendJson(res, 200, { ok: true, keyCount: payload.keys.length, updatedAt: payload.updatedAt });
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: err?.message || 'Failed to write backup' });
+        }
+      }
+
       const wsReady = client.isReady() && client.ws.status === 0;
       const uptimeSec = Math.floor(process.uptime());
       const httpCode = !wsReady && uptimeSec > 60 ? 503 : 200;
