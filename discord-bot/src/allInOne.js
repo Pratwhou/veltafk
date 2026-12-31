@@ -1044,25 +1044,9 @@ export function registerAllInOne(client) {
     );
   });
 
-  // AutoMod + AFK + Sticky Messages + #commands restriction on messageCreate
+  // AutoMod + AFK + Sticky Messages on messageCreate
   client.on('messageCreate', async (message) => {
     if (message.author.bot || !message.guild) return;
-
-    const isStaffMember =
-      message.member?.permissions?.has(PermissionFlagsBits.ManageGuild) ||
-      message.member?.permissions?.has(PermissionFlagsBits.Administrator) ||
-      (process.env.OWNER_ID && message.author.id === process.env.OWNER_ID);
-    const isCommandsCh =
-      message.channel.id === '1588251291929280672' ||
-      (typeof message.channel.name === 'string' && message.channel.name.toLowerCase().includes('command'));
-    if (isCommandsCh && !isStaffMember) {
-      await message.delete().catch(() => {});
-      const warn = await message.channel
-        .send({ content: `💻 ${message.author}, only slash commands (\`/\`) are allowed in this channel!` })
-        .catch(() => null);
-      if (warn) setTimeout(() => warn.delete().catch(() => {}), 4000);
-      return;
-    }
 
     // 0. Anti-Spam Honeypot / Trap Channel (Soft-Ban: ban + purge 1h messages + unban)
     const chName = (message.channel?.name || '').toLowerCase();
