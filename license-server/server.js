@@ -236,17 +236,25 @@ app.post('/api/activate', (req, res) => {
   const activeMap = pruneActiveDevices(rec, now);
   const maxDevices = getMaxDevices(rec);
   const alreadyActive = Boolean(activeMap[deviceId]);
+  let evictedCount = 0;
   if (!alreadyActive && Object.keys(activeMap).length >= maxDevices) {
-    saveDb();
-    return res.status(403).json({
-      valid: false,
-      reason: `This key is already active on ${maxDevices} devices simultaneously. Close the app on another device or wait ~2 minutes and try again.`
-    });
+    const entries = Object.entries(activeMap).sort(
+      (a, b) => (a[1]?.firstSeen || a[1]?.lastSeen || 0) - (b[1]?.firstSeen || b[1]?.lastSeen || 0)
+    );
+    while (entries.length >= maxDevices) {
+      const [oldestId] = entries.shift();
+      delete activeMap[oldestId];
+      evictedCount++;
+    }
+    if (evictedCount > 0) {
+      recordAudit('EVICT_OLDEST', rec.key, `Auto-disconnected ${evictedCount} oldest device(s) for new ${platform} login (max ${maxDevices})`);
+    }
   }
 
   const lastIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
   const prev = activeMap[deviceId] || {};
   activeMap[deviceId] = {
+    firstSeen: prev.firstSeen || now,
     lastSeen: now,
     platform,
     appVersion,

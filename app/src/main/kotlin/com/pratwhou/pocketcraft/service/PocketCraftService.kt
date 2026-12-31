@@ -492,6 +492,21 @@ object PocketCraftController {
                             rec.lastError = null
                             if (rec.connectedAtMs == null) {
                                 rec.connectedAtMs = System.currentTimeMillis()
+                                val afkJoin = _uiState.value.config.afk
+                                val joinCmd = afkJoin.autoJoinCommand.trim()
+                                if (afkJoin.autoJoinEnabled && joinCmd.isNotEmpty()) {
+                                    val delayMs = afkJoin.autoJoinDelaySec.coerceIn(1, 30) * 1000L
+                                    authScope.launch {
+                                        kotlinx.coroutines.delay(delayMs)
+                                        val stillOnline = synchronized(sessionsLock) {
+                                            sessions[rec.id]?.connectionState == ConnectionState.ONLINE
+                                        }
+                                        if (stillOnline) {
+                                            rec.engine.sendChat(joinCmd)
+                                            appendLog(LogEntry(level = "AFK", message = "[${rec.server.accountLabel}] Auto-Join sent: $joinCmd"))
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (username != null) {
@@ -699,6 +714,32 @@ object PocketCraftController {
         }
         engines.forEach { runCatching { it.disconnect("Disconnected by user") } }
         _uiState.update { it.copy(msaPrompt = null, connectionState = ConnectionState.DISCONNECTED, statusMessage = "Idle — pick a server to connect") }
+    }
+
+    fun sendTestKickDm(onResult: (Boolean, String) -> Unit) {
+        val st = _uiState.value
+        val keyStr = if (BuildConfig.OWNER_EDITION) "OWNER-EDITION" else st.license.key
+        if (keyStr.isBlank()) {
+            onResult(false, "Activate a license key first.")
+            return
+        }
+        authScope.launch(Dispatchers.IO) {
+            val ok = licenseClient?.reportKickEvent(
+                serverUrl = st.license.serverUrl,
+                key = keyStr,
+                discordTarget = st.config.afk.discordNotifyTarget,
+                mcUsername = st.username ?: st.activeServer?.accountLabel ?: "TestAccount",
+                serverHost = st.activeServer?.let { "${it.host}:${it.port}" } ?: "play.example.net:25565",
+                edition = if (st.activeServer?.edition == ServerEdition.BEDROCK) "Bedrock" else "Java",
+                reason = "Test Kick Alert from VeltLauncher",
+                sessionDurationSec = st.connectedAtMs?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0L) } ?: 65L,
+                autoReconnect = st.config.afk.autoReconnect
+            ) ?: false
+            withContext(Dispatchers.Main) {
+                if (ok) onResult(true, "Test Kick DM sent to Discord!")
+                else onResult(false, "Could not send DM — check Discord ID or allow server DMs.")
+            }
+        }
     }
 
     fun disconnect() {

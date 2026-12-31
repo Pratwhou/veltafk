@@ -405,6 +405,7 @@ private fun TopBar(
         }
 
         // Row 2: Crisp horizontal Edition pill + Live Session Timer + Status + PLR + LOG (never wraps in portrait!)
+        val context = LocalContext.current
         val connectedAt = state.connectedAtMs
         var elapsedSec by remember(connectedAt) {
             mutableStateOf(
@@ -438,18 +439,18 @@ private fun TopBar(
                 val timerText = if (hrs > 0L) String.format("%dh %02dm", hrs, mins) else String.format("%02d:%02d", mins, secs)
                 Surface(
                     color = c.onlineBg,
-                    border = BorderStroke(1.dp, c.online.copy(alpha = 0.45f)),
-                    shape = RoundedCornerShape(2.dp)
+                    border = BorderStroke(1.dp, c.online.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = timerText,
+                        text = "● $timerText",
                         color = c.online,
                         fontSize = 9.5.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -464,11 +465,11 @@ private fun TopBar(
             )
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onOpenPlayers),
                 color = c.surface2,
                 border = BorderStroke(1.dp, c.hairlineStrong),
-                shape = RoundedCornerShape(2.dp)
+                shape = RoundedCornerShape(6.dp)
             ) {
                 Text(
                     text = if (state.players.isEmpty()) "PLR" else "PLR ${state.players.size}",
@@ -478,16 +479,16 @@ private fun TopBar(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                 )
             }
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onOpenLogs),
                 color = c.surface2,
                 border = BorderStroke(1.dp, c.hairlineStrong),
-                shape = RoundedCornerShape(2.dp)
+                shape = RoundedCornerShape(6.dp)
             ) {
                 Text(
                     text = if (state.logs.isEmpty()) "LOG" else "LOG ${state.logs.size}",
@@ -497,43 +498,51 @@ private fun TopBar(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                 )
             }
         }
 
-        // Minecraft Pixel Hearts & Hunger Bar + Coordinates
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(c.canvas)
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            MinecraftVitalsBar(
-                health = state.stats.health,
-                maxHealth = state.stats.maxHealth,
-                food = state.stats.food
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        // Minecraft Pixel Hearts & Hunger Bar + Tappable Coordinates (only shown while active to keep UI clean!)
+        if (isActive) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(c.canvas)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = "HP ${state.stats.health.toInt()}/${state.stats.maxHealth.toInt()} · FOOD ${state.stats.food}/20 · ${state.stats.x.toInt()},${state.stats.y.toInt()},${state.stats.z.toInt()}",
-                    color = c.inkSecondary,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
+                MinecraftVitalsBar(
+                    health = state.stats.health,
+                    maxHealth = state.stats.maxHealth,
+                    food = state.stats.food
                 )
-                Text(
-                    text = state.username?.let { "@$it" } ?: "Not signed in",
-                    color = if (state.username != null) c.inkPrimary else c.inkMuted,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val coordStr = "${state.stats.x.toInt()}, ${state.stats.y.toInt()}, ${state.stats.z.toInt()}"
+                    Text(
+                        text = "HP ${state.stats.health.toInt()}/${state.stats.maxHealth.toInt()} · FOOD ${state.stats.food}/20 · $coordStr ⧉",
+                        color = c.inkSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Minecraft Coordinates", coordStr))
+                            Toast.makeText(context, "Copied coords: $coordStr", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                    Text(
+                        text = state.username?.let { "@$it" } ?: "Connecting...",
+                        color = if (state.username != null) c.inkPrimary else c.inkMuted,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         if (state.sessions.isNotEmpty()) {
@@ -698,6 +707,9 @@ private fun ConnectTab(state: PocketCraftUiState) {
     var javaTag by remember { mutableStateOf("java-main") }
     var bedrockTag by remember { mutableStateOf("bedrock-main") }
     var connectPage by remember { mutableIntStateOf(0) } // 0 = SERVERS, 1 = JAVA LOGIN, 2 = BEDROCK LOGIN
+    var showAddServer by remember(state.config.servers.isEmpty()) {
+        mutableStateOf(state.config.servers.isEmpty())
+    }
 
     val javaAccounts = remember(state.config.accounts) {
         state.config.accounts.filter { it.edition == ServerEdition.JAVA }
@@ -711,42 +723,42 @@ private fun ConnectTab(state: PocketCraftUiState) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Dedicated 3-Page Switcher: SERVERS | JAVA LOGIN | BEDROCK LOGIN
+        // Clean 3-Tab Pill Switcher with live counts: SERVERS | JAVA | BEDROCK
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(3.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(c.surface1)
-                .border(1.dp, c.hairlineStrong, RoundedCornerShape(3.dp))
-                .padding(3.dp),
+                .border(1.dp, c.hairlineStrong, RoundedCornerShape(10.dp))
+                .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             listOf(
-                Triple(0, "SERVERS", c.accent),
-                Triple(1, "JAVA LOGIN", c.java),
-                Triple(2, "BEDROCK LOGIN", c.bedrock)
+                Triple(0, "SERVERS (${state.config.servers.size})", c.accent),
+                Triple(1, "JAVA (${javaAccounts.size})", c.java),
+                Triple(2, "BEDROCK (${bedrockAccounts.size})", c.bedrock)
             ).forEach { (idx, label, col) ->
                 val active = connectPage == idx
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(if (active) col.copy(alpha = 0.16f) else Color.Transparent)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (active) col.copy(alpha = 0.18f) else Color.Transparent)
                         .border(
                             1.dp,
-                            if (active) col else Color.Transparent,
-                            RoundedCornerShape(2.dp)
+                            if (active) col.copy(alpha = 0.85f) else Color.Transparent,
+                            RoundedCornerShape(7.dp)
                         )
                         .clickable { connectPage = idx }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         color = if (active) col else c.inkSecondary,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
@@ -1032,51 +1044,65 @@ private fun ConnectTab(state: PocketCraftUiState) {
             }
         }
 
-        // Separate Java & Bedrock Login Shortcuts
-        Row(
+        // Quick Overview Strip (replaces duplicate Java/Bedrock shortcut cards)
+        val liveCount = state.sessions.count { it.connectionState != ConnectionState.DISCONNECTED }
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            color = c.surface1,
+            border = BorderStroke(1.dp, c.hairline),
+            shape = RoundedCornerShape(10.dp)
         ) {
-            Surface(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(3.dp))
-                    .clickable { connectPage = 1 },
-                color = c.surface1,
-                border = BorderStroke(1.dp, c.java.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(3.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("JAVA ACCOUNTS", color = c.java, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (javaAccounts.isEmpty()) "Tap to Sign In ->" else "${javaAccounts.size} signed in · Manage ->",
-                        color = c.inkPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = if (liveCount > 0) "$liveCount Session${if (liveCount == 1) "" else "s"} Active" else "Ready to AFK",
+                        color = if (liveCount > 0) c.online else c.inkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${state.config.accounts.size} accounts · Unlimited multi-account",
+                        color = c.inkSecondary,
+                        fontSize = 11.sp
                     )
                 }
-            }
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(3.dp))
-                    .clickable { connectPage = 2 },
-                color = c.surface1,
-                border = BorderStroke(1.dp, c.bedrock.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(3.dp)
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("BEDROCK ACCOUNTS", color = c.bedrock, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = if (bedrockAccounts.isEmpty()) "Tap to Sign In ->" else "${bedrockAccounts.size} signed in · Manage ->",
-                        color = c.inkPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.config.servers.size >= 2) {
+                        OutlinedButton(
+                            onClick = {
+                                if (liveCount > 0) PocketCraftController.disconnectAll()
+                                else state.config.servers.forEach { PocketCraftController.connect(it) }
+                            },
+                            border = BorderStroke(1.dp, if (liveCount > 0) c.danger.copy(alpha = 0.6f) else c.accent.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (liveCount > 0) "Leave All" else "Join All",
+                                color = if (liveCount > 0) c.dangerInk else c.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { showAddServer = !showAddServer },
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (showAddServer) "Close" else "+ Server",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -1218,7 +1244,8 @@ private fun ConnectTab(state: PocketCraftUiState) {
             }
         }
 
-        // Add Server Section
+        // Collapsible Add Server Section (keeps main screen clean!)
+        if (showAddServer) {
         SectionHeader(title = "ADD SERVER", trailing = "Microsoft Auth")
 
         Panel {
@@ -1350,14 +1377,16 @@ private fun ConnectTab(state: PocketCraftUiState) {
                             PocketCraftController.saveServer(entry)
                             PocketCraftController.connect(entry)
                             name = ""; host = ""
+                            showAddServer = false
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                        shape = RoundedCornerShape(2.dp)
+                        shape = RoundedCornerShape(6.dp)
                     ) {
                         Text("Save & Connect", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
+        }
         }
         Spacer(Modifier.height(8.dp))
         }
@@ -2470,12 +2499,17 @@ private fun InventoryTab(
 private fun AfkTab(state: PocketCraftUiState) {
     val c = VeltTheme.colors
     val context = LocalContext.current
+    var afkSubTab by remember { mutableIntStateOf(0) } // 0 = AUTOMATION, 1 = COMMANDS, 2 = ALERTS
     var keywordsText by remember(state.config.afk.keywords) {
         mutableStateOf(state.config.afk.keywords.joinToString(", "))
     }
     var discordTargetText by remember(state.config.afk.discordNotifyTarget) {
         mutableStateOf(state.config.afk.discordNotifyTarget)
     }
+    var autoJoinCmdText by remember(state.config.afk.autoJoinCommand) {
+        mutableStateOf(state.config.afk.autoJoinCommand)
+    }
+    var testingDm by remember { mutableStateOf(false) }
     var loopCmd by remember { mutableStateOf("") }
     var loopAmount by remember { mutableStateOf("60") }
     var loopUnit by remember { mutableStateOf("sec") }
@@ -2487,375 +2521,524 @@ private fun AfkTab(state: PocketCraftUiState) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        run {
+        // Clean 3-Section AFK Sub-Tab Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(c.surface1)
+                .border(1.dp, c.hairlineStrong, RoundedCornerShape(10.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                0 to "AUTOMATION",
+                1 to "COMMANDS (${state.config.commandLoops.count { it.enabled }})",
+                2 to "ALERTS"
+            ).forEach { (idx, label) ->
+                val active = afkSubTab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (active) c.accent.copy(alpha = 0.18f) else Color.Transparent)
+                        .border(1.dp, if (active) c.accent.copy(alpha = 0.85f) else Color.Transparent, RoundedCornerShape(7.dp))
+                        .clickable { afkSubTab = idx }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (active) c.accent else c.inkSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        if (afkSubTab == 1) {
             SectionHeader(title = "COMMAND LOOPER", trailing = "${state.config.commandLoops.count { it.enabled }} active")
 
-        Panel {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Automatically repeat any slash command or chat message on any custom time gap while connected.",
-                    color = c.inkSecondary,
-                    fontSize = 11.5.sp
-                )
-                FlatInput(
-                    value = loopCmd,
-                    onValueChange = { loopCmd = it },
-                    label = "Command or Message",
-                    placeholder = "/sell all  or  /feed"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FlatInput(
-                        modifier = Modifier.weight(1f),
-                        value = loopAmount,
-                        onValueChange = { loopAmount = it.filter { ch -> ch.isDigit() } },
-                        label = "Every",
-                        placeholder = "60",
-                        keyboardType = KeyboardType.Number
+            Panel {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Repeat any slash command or chat message on a custom timer while connected.",
+                        color = c.inkSecondary,
+                        fontSize = 11.5.sp
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("sec", "min", "hr").forEach { unit ->
-                            val sel = loopUnit == unit
+                    // 1-Tap Quick Command Presets
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("/sell all", "/feed", "/fix all", "/is", "/spawn", "/bal").forEach { preset ->
                             Surface(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .clickable { loopUnit = unit },
-                                color = if (sel) c.accent else c.surface2,
-                                border = BorderStroke(1.dp, if (sel) c.accent else c.hairlineStrong),
-                                shape = RoundedCornerShape(2.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { loopCmd = preset },
+                                color = c.surface2,
+                                border = BorderStroke(1.dp, c.hairlineStrong),
+                                shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
-                                    text = unit.uppercase(),
-                                    color = if (sel) c.accentInk else c.inkSecondary,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 10.dp)
-                                )
-                            }
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            val amt = loopAmount.toIntOrNull()?.coerceAtLeast(1) ?: 60
-                            val sec = when (loopUnit) {
-                                "hr" -> amt * 3600
-                                "min" -> amt * 60
-                                else -> amt
-                            }
-                            if (loopCmd.isNotBlank()) {
-                                PocketCraftController.addCommandLoop(loopCmd, sec)
-                                loopCmd = ""
-                                Toast.makeText(context, "Added command loop", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                        shape = RoundedCornerShape(2.dp)
-                    ) {
-                        Text("Add", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                if (state.config.commandLoops.isNotEmpty()) {
-                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
-                    state.config.commandLoops.forEach { loop ->
-                        val gapLabel = when {
-                            loop.intervalSec % 3600 == 0 -> "Every ${loop.intervalSec / 3600}h"
-                            loop.intervalSec % 60 == 0 -> "Every ${loop.intervalSec / 60}m"
-                            else -> "Every ${loop.intervalSec}s"
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    loop.command,
+                                    text = preset,
                                     color = c.inkPrimary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 10.5.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
-                                Text(gapLabel, color = c.inkSecondary, fontSize = 11.sp)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Switch(
-                                    checked = loop.enabled,
-                                    onCheckedChange = { PocketCraftController.toggleCommandLoop(loop.id, it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = c.accentInk,
-                                        checkedTrackColor = c.accent,
-                                        uncheckedThumbColor = c.inkSecondary,
-                                        uncheckedTrackColor = c.surface2,
-                                        uncheckedBorderColor = c.hairlineStrong
-                                    )
-                                )
-                                IconButton(onClick = { PocketCraftController.deleteCommandLoop(loop.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete loop", tint = c.inkMuted, modifier = Modifier.size(18.dp))
-                                }
                             }
                         }
                     }
-                }
-            }
-        }
-
-        SectionHeader(title = "AFK AUTOMATION", trailing = "24/7 Service")
-
-        Panel {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AfkToggleRow(
-                    title = "Auto-Reconnect",
-                    subtitle = "Rejoin automatically after disconnects",
-                    checked = state.config.afk.autoReconnect,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoReconnect = v) } }
-                )
-                HorizontalDivider(thickness = 1.dp, color = c.hairline)
-                AfkToggleRow(
-                    title = "Anti-AFK Movement",
-                    subtitle = "Gentle head turn + arm swing every 45s",
-                    checked = state.config.afk.antiAfk,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(antiAfk = v) } }
-                )
-                if (BuildConfig.OWNER_EDITION) {
-                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
-                    AfkToggleRow(
-                        title = "Auto-Eat",
-                        subtitle = "Automatically eat hotbar food when hunger drops <= 14",
-                        checked = state.config.afk.autoEat,
-                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoEat = v) } }
+                    FlatInput(
+                        value = loopCmd,
+                        onValueChange = { loopCmd = it },
+                        label = "Command or Message",
+                        placeholder = "/sell all  or  /feed"
                     )
-                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
-                    AfkToggleRow(
-                        title = "Auto-Welcome (/welcome)",
-                        subtitle = "Automatically send /welcome whenever chat says 'welcome'",
-                        checked = state.config.afk.autoWelcome,
-                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoWelcome = v) } }
-                    )
-                }
-                HorizontalDivider(thickness = 1.dp, color = c.hairline)
-                AfkToggleRow(
-                    title = "Low-HP Auto-Disconnect",
-                    subtitle = "Leave immediately if health drops below limit",
-                    checked = state.config.afk.lowHpDisconnect,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(lowHpDisconnect = v) } }
-                )
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Health Limit", color = c.inkSecondary, fontSize = 11.5.sp)
-                        Text(
-                            "${state.config.afk.lowHpThreshold} HP (${state.config.afk.lowHpThreshold / 2f} hearts)",
-                            color = c.dangerInk,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                    Slider(
-                        value = state.config.afk.lowHpThreshold.toFloat(),
-                        onValueChange = { v -> PocketCraftController.updateAfk { it.copy(lowHpThreshold = v.toInt()) } },
-                        valueRange = 1f..19f,
-                        steps = 17,
-                        colors = SliderDefaults.colors(
-                            thumbColor = c.danger,
-                            activeTrackColor = c.danger,
-                            inactiveTrackColor = c.surface3
-                        )
-                    )
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = c.hairline)
-
-                AfkToggleRow(
-                    title = "Log Nearby Players",
-                    subtitle = "Log players entering, staying in, or leaving radar range",
-                    checked = state.config.afk.logNearbyPlayers,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(logNearbyPlayers = v) } }
-                )
-
-                if (state.config.afk.logNearbyPlayers) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Nearby Log Radius", color = c.inkSecondary, fontSize = 11.5.sp)
-                            Text(
-                                "${state.config.afk.nearbyLogRadius}m",
-                                color = c.accent,
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Slider(
-                            value = state.config.afk.nearbyLogRadius.toFloat(),
-                            onValueChange = { v -> PocketCraftController.updateAfk { it.copy(nearbyLogRadius = v.toInt()) } },
-                            valueRange = 4f..48f,
-                            steps = 43,
-                            colors = SliderDefaults.colors(
-                                thumbColor = c.accent,
-                                activeTrackColor = c.accent,
-                                inactiveTrackColor = c.surface3
-                            )
-                        )
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = c.hairline)
-
-                AfkToggleRow(
-                    title = "Log Interactions",
-                    subtitle = "Log damage, whispers, TPA requests, and opened server menus",
-                    checked = state.config.afk.logInteractions,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(logInteractions = v) } }
-                )
-
-                HorizontalDivider(thickness = 1.dp, color = c.hairline)
-
-                AfkToggleRow(
-                    title = "Discord Kick DM Alert",
-                    subtitle = "DM you on Discord with time online & reason if kicked from a server",
-                    checked = state.config.afk.discordKickDm,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(discordKickDm = v) } }
-                )
-
-                if (state.config.afk.discordKickDm) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         FlatInput(
                             modifier = Modifier.weight(1f),
-                            value = discordTargetText,
-                            onValueChange = { discordTargetText = it },
-                            label = "Discord User ID or Username (optional)",
-                            placeholder = "Auto from license key"
+                            value = loopAmount,
+                            onValueChange = { loopAmount = it.filter { ch -> ch.isDigit() } },
+                            label = "Every",
+                            placeholder = "60",
+                            keyboardType = KeyboardType.Number
                         )
-                        Button(
-                            onClick = {
-                                PocketCraftController.updateAfk { it.copy(discordNotifyTarget = discordTargetText.trim()) }
-                                Toast.makeText(context, "Saved Discord alert target", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                            shape = RoundedCornerShape(2.dp)
-                        ) {
-                            Text("Save", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = c.hairline)
-
-                AfkToggleRow(
-                    title = "Keyword Alert",
-                    subtitle = "Notify when chat contains trigger words",
-                    checked = state.config.afk.keywordAlert,
-                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(keywordAlert = v) } }
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FlatInput(
-                        modifier = Modifier.weight(1f),
-                        value = keywordsText,
-                        onValueChange = { keywordsText = it },
-                        label = "Keywords (comma separated)",
-                        placeholder = "admin, mod, whisper"
-                    )
-                    Button(
-                        onClick = {
-                            val list = keywordsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            PocketCraftController.updateAfk { it.copy(keywords = list) }
-                            Toast.makeText(context, "Saved ${list.size} keyword(s)", Toast.LENGTH_SHORT).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                        shape = RoundedCornerShape(2.dp)
-                    ) {
-                        Text("Save", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-        SectionHeader(
-            title = "ACCESS LICENSE",
-            trailing = when {
-                BuildConfig.OWNER_EDITION -> "Owner Edition"
-                state.license.licensed -> state.license.durationLabel ?: "Active"
-                else -> "Locked"
-            }
-        )
-
-        Panel {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (BuildConfig.OWNER_EDITION) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "OWNER EDITION · UNLIMITED",
-                            color = c.accent,
-                            fontSize = 12.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Keyless · Ad-Free · Multi-Account · Auto-Eat · Auto-Welcome",
-                            color = c.online,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                } else if (state.license.licensed) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = state.license.key,
-                            color = c.inkPrimary,
-                            fontSize = 12.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val tierTag = if (state.license.adFree) "Ad-Free" else "With Ads"
-                        val expiryText = when {
-                            state.license.lifetime -> "Lifetime · $tierTag"
-                            state.license.expiresAtMs != null -> {
-                                val remMin = ((state.license.expiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
-                                if (remMin < 60) "${remMin}m remaining · $tierTag"
-                                else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining · $tierTag"
-                                else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining · $tierTag"
-                            }
-                            else -> "${state.license.durationLabel ?: "Active"} · $tierTag"
-                        }
-                        Text(expiryText, color = c.online, fontSize = 11.5.sp)
-                    }
-                    TextButton(onClick = { PocketCraftController.deactivateLicense() }) {
-                        Text("Switch Key", color = c.dangerInk, fontSize = 12.sp)
-                    }
-                } else {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Free Version (With Ads)", color = c.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Buy an Ad-Free Pro key in our Discord", color = c.inkSecondary, fontSize = 11.5.sp)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { PocketCraftController.openUpgradeScreen() }) {
-                            Text("Enter Key", color = c.inkSecondary, fontSize = 11.5.sp)
-                        }
-                        Button(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(VeltAdIds.DISCORD_INVITE_URL))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("sec", "min", "hr").forEach { unit ->
+                                val sel = loopUnit == unit
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { loopUnit = unit },
+                                    color = if (sel) c.accent else c.surface2,
+                                    border = BorderStroke(1.dp, if (sel) c.accent else c.hairlineStrong),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = unit.uppercase(),
+                                        color = if (sel) c.accentInk else c.inkSecondary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 10.dp)
                                     )
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val amt = loopAmount.toIntOrNull()?.coerceAtLeast(1) ?: 60
+                                val sec = when (loopUnit) {
+                                    "hr" -> amt * 3600
+                                    "min" -> amt * 60
+                                    else -> amt
+                                }
+                                if (loopCmd.isNotBlank()) {
+                                    PocketCraftController.addCommandLoop(loopCmd, sec)
+                                    loopCmd = ""
+                                    Toast.makeText(context, "Added command loop", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                            shape = RoundedCornerShape(2.dp)
+                            shape = RoundedCornerShape(6.dp)
                         ) {
-                            Text("Buy Ad-Free", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Add", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (state.config.commandLoops.isNotEmpty()) {
+                        HorizontalDivider(thickness = 1.dp, color = c.hairline)
+                        state.config.commandLoops.forEach { loop ->
+                            val gapLabel = when {
+                                loop.intervalSec % 3600 == 0 -> "Every ${loop.intervalSec / 3600}h"
+                                loop.intervalSec % 60 == 0 -> "Every ${loop.intervalSec / 60}m"
+                                else -> "Every ${loop.intervalSec}s"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        loop.command,
+                                        color = c.inkPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(gapLabel, color = c.inkSecondary, fontSize = 11.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = loop.enabled,
+                                        onCheckedChange = { PocketCraftController.toggleCommandLoop(loop.id, it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = c.accentInk,
+                                            checkedTrackColor = c.accent,
+                                            uncheckedThumbColor = c.inkSecondary,
+                                            uncheckedTrackColor = c.surface2,
+                                            uncheckedBorderColor = c.hairlineStrong
+                                        )
+                                    )
+                                    IconButton(onClick = { PocketCraftController.deleteCommandLoop(loop.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete loop", tint = c.inkMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (afkSubTab == 0) {
+            SectionHeader(title = "AFK AUTOMATION", trailing = "24/7 Service")
+
+            Panel {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AfkToggleRow(
+                        title = "Auto-Reconnect",
+                        subtitle = "Rejoin automatically after disconnects",
+                        checked = state.config.afk.autoReconnect,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoReconnect = v) } }
+                    )
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+                    AfkToggleRow(
+                        title = "Anti-AFK Movement",
+                        subtitle = "Gentle head turn + arm swing every 45s",
+                        checked = state.config.afk.antiAfk,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(antiAfk = v) } }
+                    )
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+                    AfkToggleRow(
+                        title = "Auto-Join Command",
+                        subtitle = "Run a command automatically after joining or reconnecting",
+                        checked = state.config.afk.autoJoinEnabled,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoJoinEnabled = v) } }
+                    )
+                    if (state.config.afk.autoJoinEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FlatInput(
+                                modifier = Modifier.weight(1f),
+                                value = autoJoinCmdText,
+                                onValueChange = { autoJoinCmdText = it },
+                                label = "Command on Join",
+                                placeholder = "/server skyblock  or  /warp afk"
+                            )
+                            Button(
+                                onClick = {
+                                    PocketCraftController.updateAfk { it.copy(autoJoinCommand = autoJoinCmdText.trim()) }
+                                    Toast.makeText(context, "Saved Auto-Join command", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text("Save", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Run Delay After Join", color = c.inkSecondary, fontSize = 11.5.sp)
+                                Text(
+                                    "${state.config.afk.autoJoinDelaySec}s",
+                                    color = c.accent,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Slider(
+                                value = state.config.afk.autoJoinDelaySec.toFloat(),
+                                onValueChange = { v -> PocketCraftController.updateAfk { it.copy(autoJoinDelaySec = v.toInt()) } },
+                                valueRange = 1f..15f,
+                                steps = 13,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = c.accent,
+                                    activeTrackColor = c.accent,
+                                    inactiveTrackColor = c.surface3
+                                )
+                            )
+                        }
+                    }
+                    if (BuildConfig.OWNER_EDITION) {
+                        HorizontalDivider(thickness = 1.dp, color = c.hairline)
+                        AfkToggleRow(
+                            title = "Auto-Eat",
+                            subtitle = "Automatically eat hotbar food when hunger drops <= 14",
+                            checked = state.config.afk.autoEat,
+                            onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoEat = v) } }
+                        )
+                        HorizontalDivider(thickness = 1.dp, color = c.hairline)
+                        AfkToggleRow(
+                            title = "Auto-Welcome (/welcome)",
+                            subtitle = "Automatically send /welcome whenever chat says 'welcome'",
+                            checked = state.config.afk.autoWelcome,
+                            onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoWelcome = v) } }
+                        )
+                    }
+                }
+            }
+
+            SectionHeader(
+                title = "ACCESS LICENSE",
+                trailing = when {
+                    BuildConfig.OWNER_EDITION -> "Owner Edition"
+                    state.license.licensed -> state.license.durationLabel ?: "Active"
+                    else -> "Locked"
+                }
+            )
+
+            Panel {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (BuildConfig.OWNER_EDITION) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "OWNER EDITION · UNLIMITED",
+                                color = c.accent,
+                                fontSize = 12.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Keyless · Ad-Free · Unlimited Accounts · Owner Tools",
+                                color = c.online,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    } else if (state.license.licensed) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = state.license.key,
+                                color = c.inkPrimary,
+                                fontSize = 12.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val tierTag = if (state.license.adFree) "Ad-Free · 2 Devices" else "With Ads"
+                            val expiryText = when {
+                                state.license.lifetime -> "Lifetime · $tierTag"
+                                state.license.expiresAtMs != null -> {
+                                    val remMin = ((state.license.expiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+                                    if (remMin < 60) "${remMin}m remaining · $tierTag"
+                                    else if (remMin < 2880) "${remMin / 60}h ${remMin % 60}m remaining · $tierTag"
+                                    else "${remMin / 1440}d ${(remMin % 1440) / 60}h remaining · $tierTag"
+                                }
+                                else -> "${state.license.durationLabel ?: "Active"} · $tierTag"
+                            }
+                            Text(expiryText, color = c.online, fontSize = 11.5.sp)
+                        }
+                        TextButton(onClick = { PocketCraftController.deactivateLicense() }) {
+                            Text("Switch Key", color = c.dangerInk, fontSize = 12.sp)
+                        }
+                    } else {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Free Version (With Ads)", color = c.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Buy an Ad-Free Pro key in our Discord", color = c.inkSecondary, fontSize = 11.5.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { PocketCraftController.openUpgradeScreen() }) {
+                                Text("Enter Key", color = c.inkSecondary, fontSize = 11.5.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(VeltAdIds.DISCORD_INVITE_URL))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text("Buy Ad-Free", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            SectionHeader(title = "DISCORD KICK DM ALERTS", trailing = if (state.config.afk.discordKickDm) "ON" else "OFF")
+
+            Panel {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AfkToggleRow(
+                        title = "Discord Kick DM Alert",
+                        subtitle = "DM you on Discord with time online, server & reason if kicked",
+                        checked = state.config.afk.discordKickDm,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(discordKickDm = v) } }
+                    )
+
+                    if (state.config.afk.discordKickDm) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FlatInput(
+                                modifier = Modifier.weight(1f),
+                                value = discordTargetText,
+                                onValueChange = { discordTargetText = it },
+                                label = "Discord User ID or Username (optional)",
+                                placeholder = "Auto from license key"
+                            )
+                            Button(
+                                onClick = {
+                                    PocketCraftController.updateAfk { it.copy(discordNotifyTarget = discordTargetText.trim()) }
+                                    Toast.makeText(context, "Saved Discord alert target", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text("Save", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !testingDm,
+                            onClick = {
+                                testingDm = true
+                                PocketCraftController.updateAfk { it.copy(discordNotifyTarget = discordTargetText.trim()) }
+                                PocketCraftController.sendTestKickDm { _, msg ->
+                                    testingDm = false
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            border = BorderStroke(1.dp, c.accent.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (testingDm) "Sending Test DM..." else "Send Test Kick DM to Discord",
+                                color = c.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            SectionHeader(title = "SAFETY & PROXIMITY LOGS")
+
+            Panel {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AfkToggleRow(
+                        title = "Low-HP Auto-Disconnect",
+                        subtitle = "Leave immediately if health drops below limit",
+                        checked = state.config.afk.lowHpDisconnect,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(lowHpDisconnect = v) } }
+                    )
+
+                    if (state.config.afk.lowHpDisconnect) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Health Limit", color = c.inkSecondary, fontSize = 11.5.sp)
+                                Text(
+                                    "${state.config.afk.lowHpThreshold} HP (${state.config.afk.lowHpThreshold / 2f} hearts)",
+                                    color = c.dangerInk,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Slider(
+                                value = state.config.afk.lowHpThreshold.toFloat(),
+                                onValueChange = { v -> PocketCraftController.updateAfk { it.copy(lowHpThreshold = v.toInt()) } },
+                                valueRange = 1f..19f,
+                                steps = 17,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = c.danger,
+                                    activeTrackColor = c.danger,
+                                    inactiveTrackColor = c.surface3
+                                )
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                    AfkToggleRow(
+                        title = "Log Nearby Players",
+                        subtitle = "Log players entering, staying in, or leaving radar range",
+                        checked = state.config.afk.logNearbyPlayers,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(logNearbyPlayers = v) } }
+                    )
+
+                    if (state.config.afk.logNearbyPlayers) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Nearby Log Radius", color = c.inkSecondary, fontSize = 11.5.sp)
+                                Text(
+                                    "${state.config.afk.nearbyLogRadius}m",
+                                    color = c.accent,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Slider(
+                                value = state.config.afk.nearbyLogRadius.toFloat(),
+                                onValueChange = { v -> PocketCraftController.updateAfk { it.copy(nearbyLogRadius = v.toInt()) } },
+                                valueRange = 4f..48f,
+                                steps = 43,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = c.accent,
+                                    activeTrackColor = c.accent,
+                                    inactiveTrackColor = c.surface3
+                                )
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                    AfkToggleRow(
+                        title = "Log Interactions",
+                        subtitle = "Log damage, whispers, TPA requests, and opened server menus",
+                        checked = state.config.afk.logInteractions,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(logInteractions = v) } }
+                    )
+
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                    AfkToggleRow(
+                        title = "Keyword Alert",
+                        subtitle = "Notify when chat contains trigger words",
+                        checked = state.config.afk.keywordAlert,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(keywordAlert = v) } }
+                    )
+
+                    if (state.config.afk.keywordAlert) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FlatInput(
+                                modifier = Modifier.weight(1f),
+                                value = keywordsText,
+                                onValueChange = { keywordsText = it },
+                                label = "Keywords (comma separated)",
+                                placeholder = "admin, mod, whisper"
+                            )
+                            Button(
+                                onClick = {
+                                    val list = keywordsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                    PocketCraftController.updateAfk { it.copy(keywords = list) }
+                                    Toast.makeText(context, "Saved ${list.size} keyword(s)", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text("Save", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
             }
         }
-        } // end else (AFK & LOOPS subView)
 
         Spacer(Modifier.height(8.dp))
     }
@@ -3570,31 +3753,26 @@ private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) c.accent.copy(alpha = 0.14f) else Color.Transparent)
                         .clickable { onSelect(tab) }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(26.dp)
-                            .height(2.dp)
-                            .background(if (selected) c.accent else Color.Transparent)
-                    )
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
                         tint = if (selected) c.accent else c.inkMuted,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = tab.label,
-                        color = if (selected) c.inkPrimary else c.inkMuted,
+                        color = if (selected) c.accent else c.inkMuted,
                         fontSize = 9.5.sp,
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.6.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        letterSpacing = 0.4.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
             }

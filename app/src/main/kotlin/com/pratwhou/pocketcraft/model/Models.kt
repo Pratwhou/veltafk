@@ -34,7 +34,10 @@ data class AfkSettings(
     val nearbyLogRadius: Int = 12,
     val logInteractions: Boolean = true,
     val discordKickDm: Boolean = true,
-    val discordNotifyTarget: String = ""
+    val discordNotifyTarget: String = "",
+    val autoJoinEnabled: Boolean = false,
+    val autoJoinCommand: String = "",
+    val autoJoinDelaySec: Int = 3
 )
 
 @Serializable
