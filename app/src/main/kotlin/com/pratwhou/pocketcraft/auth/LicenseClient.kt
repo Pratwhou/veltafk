@@ -94,7 +94,7 @@ class LicenseClient(private val context: Context) {
         reason: String,
         sessionDurationSec: Long,
         autoReconnect: Boolean
-    ): Boolean {
+    ): Pair<Boolean, String> {
         val base = serverUrl.trim().trimEnd('/').ifBlank { DEFAULT_LICENSE_SERVER }
         val payload = buildJsonObject {
             put("key", key.trim().uppercase())
@@ -112,8 +112,20 @@ class LicenseClient(private val context: Context) {
                 .url("$base/api/event/disconnect")
                 .post(payload.toRequestBody(JSON_MEDIA))
                 .build()
-            http.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
+            http.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                if (resp.isSuccessful && obj?.get("ok")?.jsonPrimitive?.booleanOrNull == true) {
+                    val guild = obj["guildName"]?.jsonPrimitive?.content ?: "Discord"
+                    true to "Verified! Test DM sent via $guild."
+                } else {
+                    val err = obj?.get("error")?.jsonPrimitive?.content ?: "HTTP ${resp.code}"
+                    false to err
+                }
+            }
+        }.getOrElse { e ->
+            false to (e.message ?: "Network error")
+        }
     }
 
     private fun postLicenseRequest(url: String, payload: String, key: String): LicenseCheckResult {

@@ -543,7 +543,11 @@ object PocketCraftController {
                         if (isUnexpectedDrop) {
                             val nowMs = System.currentTimeMillis()
                             val afkNow = _uiState.value.config.afk
-                            if (afkNow.discordKickDm && nowMs - rec.lastKickAlertAtMs >= 15_000L) {
+                            if (afkNow.discordKickDm &&
+                                afkNow.discordVerified &&
+                                afkNow.discordNotifyTarget.isNotBlank() &&
+                                nowMs - rec.lastKickAlertAtMs >= 15_000L
+                            ) {
                                 rec.lastKickAlertAtMs = nowMs
                                 val durSec = ((nowMs - prevConnectedAt) / 1000L).coerceAtLeast(0L)
                                 val licNow = _uiState.value.license
@@ -733,7 +737,12 @@ object PocketCraftController {
         _uiState.update { it.copy(msaPrompt = null, connectionState = ConnectionState.DISCONNECTED, statusMessage = "Idle — pick a server to connect") }
     }
 
-    fun sendTestKickDm(onResult: (Boolean, String) -> Unit) {
+    fun verifyDiscordDmTarget(target: String, onResult: (Boolean, String) -> Unit) {
+        val cleanTarget = target.trim()
+        if (cleanTarget.isEmpty()) {
+            onResult(false, "Enter your Discord username or User ID first.")
+            return
+        }
         val st = _uiState.value
         val keyStr = if (BuildConfig.OWNER_EDITION) "OWNER-EDITION" else st.license.key
         if (keyStr.isBlank()) {
@@ -741,20 +750,39 @@ object PocketCraftController {
             return
         }
         authScope.launch(Dispatchers.IO) {
-            val ok = licenseClient?.reportKickEvent(
+            val (ok, msg) = licenseClient?.reportKickEvent(
                 serverUrl = st.license.serverUrl,
                 key = keyStr,
-                discordTarget = st.config.afk.discordNotifyTarget,
-                mcUsername = st.username ?: st.activeServer?.accountLabel ?: "TestAccount",
-                serverHost = st.activeServer?.let { "${it.host}:${it.port}" } ?: "play.example.net:25565",
+                discordTarget = cleanTarget,
+                mcUsername = st.username ?: st.activeServer?.accountLabel ?: "VeltLauncher",
+                serverHost = st.activeServer?.let { "${it.host}:${it.port}" } ?: "Verification Check",
                 edition = if (st.activeServer?.edition == ServerEdition.BEDROCK) "Bedrock" else "Java",
-                reason = "Test Kick Alert from VeltLauncher",
-                sessionDurationSec = st.connectedAtMs?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0L) } ?: 65L,
+                reason = "Discord DM verification successful! Kick alerts are now enabled and can be toggled off anytime in AFK -> ALERTS.",
+                sessionDurationSec = 0L,
                 autoReconnect = st.config.afk.autoReconnect
-            ) ?: false
+            ) ?: (false to "License client unavailable")
             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                if (ok) onResult(true, "Test Kick DM sent to Discord!")
-                else onResult(false, "Could not send DM — check Discord ID or allow server DMs.")
+                if (ok) {
+                    updateAfk {
+                        it.copy(
+                            discordNotifyTarget = cleanTarget,
+                            discordVerified = true,
+                            discordVerifiedTarget = cleanTarget,
+                            discordKickDm = true
+                        )
+                    }
+                    onResult(true, msg)
+                } else {
+                    updateAfk {
+                        it.copy(
+                            discordNotifyTarget = cleanTarget,
+                            discordVerified = false,
+                            discordVerifiedTarget = "",
+                            discordKickDm = false
+                        )
+                    }
+                    onResult(false, "Verification failed: $msg")
+                }
             }
         }
     }

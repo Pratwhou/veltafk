@@ -2997,58 +2997,112 @@ private fun AfkTab(state: PocketCraftUiState) {
                 }
             }
         } else {
-            SectionHeader(title = "DISCORD KICK DM ALERTS", trailing = if (state.config.afk.discordKickDm) "ON" else "OFF")
+            val isTargetVerified = state.config.afk.discordVerified &&
+                state.config.afk.discordVerifiedTarget.isNotBlank() &&
+                state.config.afk.discordVerifiedTarget.equals(discordTargetText.trim(), ignoreCase = true)
 
-            Panel {
+            SectionHeader(
+                title = "DISCORD KICK DM ALERTS",
+                trailing = when {
+                    isTargetVerified && state.config.afk.discordKickDm -> "VERIFIED · ON"
+                    isTargetVerified -> "VERIFIED · OFF"
+                    else -> "NOT VERIFIED"
+                }
+            )
+
+            Panel(borderColor = if (isTargetVerified && state.config.afk.discordKickDm) c.online.copy(alpha = 0.55f) else c.hairline) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AfkToggleRow(
-                        title = "Discord Kick DM Alert",
-                        subtitle = "DM you on Discord with time online, server & reason if kicked",
-                        checked = state.config.afk.discordKickDm,
-                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(discordKickDm = v) } }
+                    Text(
+                        text = "Enter your Discord username or User ID and tap Verify. The bot sends a test DM to confirm your account—only then can Kick DM Alerts be turned on.",
+                        color = c.inkSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
                     )
-
-                    if (state.config.afk.discordKickDm) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FlatInput(
-                                modifier = Modifier.weight(1f),
-                                value = discordTargetText,
-                                onValueChange = { discordTargetText = it },
-                                label = "Discord User ID or Username (optional)",
-                                placeholder = "Auto from license key"
-                            )
-                            Button(
-                                onClick = {
-                                    PocketCraftController.updateAfk { it.copy(discordNotifyTarget = discordTargetText.trim()) }
-                                    Toast.makeText(context, "Saved Discord alert target", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text("Save", fontWeight = FontWeight.SemiBold)
+                    FlatInput(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = discordTargetText,
+                        onValueChange = { next ->
+                            discordTargetText = next
+                            if (!next.trim().equals(state.config.afk.discordVerifiedTarget, ignoreCase = true) && state.config.afk.discordVerified) {
+                                PocketCraftController.updateAfk {
+                                    it.copy(
+                                        discordNotifyTarget = next.trim(),
+                                        discordVerified = false,
+                                        discordKickDm = false
+                                    )
+                                }
                             }
+                        },
+                        label = "Discord Username or User ID",
+                        placeholder = "e.g. pratwhou or 1506397142170861581"
+                    )
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !testingDm && discordTargetText.trim().isNotEmpty(),
+                        onClick = {
+                            testingDm = true
+                            PocketCraftController.verifyDiscordDmTarget(discordTargetText.trim()) { _, msg ->
+                                testingDm = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isTargetVerified) c.online else c.accent,
+                            contentColor = c.accentInk
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                testingDm -> "Sending Verification Test DM..."
+                                isTargetVerified -> "✓ Verified (${state.config.afk.discordVerifiedTarget}) · Re-test DM"
+                                else -> "Verify Discord & Send Test DM"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Enable Kick DM Alerts",
+                                color = if (isTargetVerified) c.inkPrimary else c.inkMuted,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (isTargetVerified) {
+                                    "Toggle ON/OFF anytime — sends kick reason, server & time online"
+                                } else {
+                                    "Verify your Discord above first to unlock this switch"
+                                },
+                                color = c.inkSecondary,
+                                fontSize = 11.5.sp
+                            )
                         }
-                        OutlinedButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !testingDm,
-                            onClick = {
-                                testingDm = true
-                                PocketCraftController.updateAfk { it.copy(discordNotifyTarget = discordTargetText.trim()) }
-                                PocketCraftController.sendTestKickDm { _, msg ->
-                                    testingDm = false
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        Switch(
+                            checked = isTargetVerified && state.config.afk.discordKickDm,
+                            enabled = isTargetVerified,
+                            onCheckedChange = { v ->
+                                if (isTargetVerified) {
+                                    PocketCraftController.updateAfk { it.copy(discordKickDm = v) }
                                 }
                             },
-                            border = BorderStroke(1.dp, c.accent.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = if (testingDm) "Sending Test DM..." else "Send Test Kick DM to Discord",
-                                color = c.accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = c.accentInk,
+                                checkedTrackColor = c.online,
+                                uncheckedThumbColor = c.inkSecondary,
+                                uncheckedTrackColor = c.surface2,
+                                uncheckedBorderColor = c.hairlineStrong
                             )
-                        }
+                        )
                     }
                 }
             }
