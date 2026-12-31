@@ -623,6 +623,54 @@ const client = new Client({
   ]
 });
 
+const BOT_BOOT_MS = Date.now();
+let gatewayUnhealthySince = 0;
+
+process.on('unhandledRejection', (err) => {
+  console.error('[Process] Unhandled rejection:', err?.stack || err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Process] Uncaught exception:', err?.stack || err);
+});
+
+client.on('error', (err) => console.error('[Discord] Client error:', err?.message || err));
+client.on('shardError', (err, id) => console.error(`[Discord] Shard #${id} error:`, err?.message || err));
+client.on('shardDisconnect', (event, id) => {
+  console.warn(`[Discord] Shard #${id} disconnected (code=${event?.code})`);
+  if (!gatewayUnhealthySince) gatewayUnhealthySince = Date.now();
+});
+client.on('shardReconnecting', (id) => {
+  console.warn(`[Discord] Shard #${id} reconnecting...`);
+  if (!gatewayUnhealthySince) gatewayUnhealthySince = Date.now();
+});
+client.on('shardResume', (id, replayed) => {
+  console.log(`[Discord] Shard #${id} resumed (replayed=${replayed})`);
+  gatewayUnhealthySince = 0;
+});
+client.on('invalidated', () => {
+  console.error('[Discord] Session invalidated — exiting for clean restart');
+  process.exit(1);
+});
+
+// Self-healing Gateway watchdog: if Discord WS stays disconnected/stuck > 90s, exit so Render restarts cleanly
+setInterval(() => {
+  const uptimeMs = Date.now() - BOT_BOOT_MS;
+  if (uptimeMs < 45_000) return;
+  const healthy = client.isReady() && client.ws.status === 0;
+  if (healthy) {
+    gatewayUnhealthySince = 0;
+    return;
+  }
+  if (!gatewayUnhealthySince) {
+    gatewayUnhealthySince = Date.now();
+    return;
+  }
+  if (Date.now() - gatewayUnhealthySince >= 90_000) {
+    console.error(`[Watchdog] Discord Gateway stuck (ready=${client.isReady()}, wsStatus=${client.ws.status}) for >90s — restarting`);
+    process.exit(1);
+  }
+}, 15_000);
+
 registerAllInOne(client);
 
 function isAuthorized(interaction) {
@@ -1984,7 +2032,18 @@ if (process.env.PORT) {
         });
       }
 
-      return sendJson(res, 200, { ok: true, bot: client.user?.tag || 'starting', giveawaysV2: true });
+      const wsReady = client.isReady() && client.ws.status === 0;
+      const uptimeSec = Math.floor(process.uptime());
+      const httpCode = !wsReady && uptimeSec > 60 ? 503 : 200;
+      return sendJson(res, httpCode, {
+        ok: wsReady,
+        bot: client.user?.tag || 'starting',
+        wsStatus: client.ws.status,
+        wsPing: client.ws.ping,
+        uptimeSec,
+        giveawaysV2: true,
+        watchdogV1: true
+      });
     })
     .listen(port, '0.0.0.0', () => {
       console.log(`[DiscordManager] Health & delivery server listening on :${port}`);
