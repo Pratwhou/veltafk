@@ -625,34 +625,16 @@ const client = new Client({
 
 const BOT_BOOT_MS = Date.now();
 let gatewayUnhealthySince = 0;
-let lastLoginError = null;
-const debugTail = [];
-function pushDebug(msg) {
-  const clean = String(msg || '').replace(/Bot\s+[A-Za-z0-9._-]+/gi, 'Bot [redacted]').slice(0, 160);
-  debugTail.push(`${Math.floor(process.uptime())}s ${clean}`);
-  if (debugTail.length > 6) debugTail.shift();
-}
 
 process.on('unhandledRejection', (err) => {
-  const msg = err?.message || String(err);
-  lastLoginError = msg.slice(0, 180);
-  pushDebug(`unhandledRejection: ${msg}`);
   console.error('[Process] Unhandled rejection:', err?.stack || err);
 });
 process.on('uncaughtException', (err) => {
-  const msg = err?.message || String(err);
-  lastLoginError = msg.slice(0, 180);
-  pushDebug(`uncaughtException: ${msg}`);
   console.error('[Process] Uncaught exception:', err?.stack || err);
 });
 
-client.on('debug', (info) => {
-  if (/429|rate|limit|token|ready|shard|gateway|connect|close|error|invalid|session/i.test(info)) {
-    pushDebug(info);
-  }
-});
 client.rest.on('rateLimited', (info) => {
-  pushDebug(`REST 429 route=${info.route} retryAfter=${info.timeToReset}ms global=${info.global}`);
+  console.warn(`[Discord REST] 429 route=${info.route} retryAfter=${info.timeToReset}ms global=${info.global}`);
 });
 
 client.on('error', (err) => console.error('[Discord] Client error:', err?.message || err));
@@ -2063,8 +2045,6 @@ if (process.env.PORT) {
         wsStatus: client.ws.status,
         wsPing: client.ws.ping,
         uptimeSec,
-        lastLoginError,
-        debugTail,
         giveawaysV2: true,
         watchdogV1: true
       });
@@ -2075,7 +2055,5 @@ if (process.env.PORT) {
 }
 
 client.login(TOKEN).catch((err) => {
-  lastLoginError = String(err?.message || err).slice(0, 180);
-  pushDebug(`login failed: ${lastLoginError}`);
-  console.error('[DiscordManager] Login failed:', lastLoginError);
+  console.error('[DiscordManager] Login failed:', err?.message || err);
 });
