@@ -638,24 +638,73 @@ client.rest.on('rateLimited', (info) => {
   console.warn(`[Discord REST] 429 route=${info.route} retryAfter=${info.timeToReset}ms global=${info.global}`);
 });
 
+const ADMIN_LOGS_CH_ID = process.env.ADMIN_LOGS_CHANNEL_ID || '1584377893658566686';
+let lastConnLogAt = 0;
+let lastConnState = '';
+
+async function logBotConnectivity(state, title, detail) {
+  const now = Date.now();
+  if (state === lastConnState && now - lastConnLogAt < 10_000) return;
+  lastConnState = state;
+  lastConnLogAt = now;
+  const color = state === 'online' ? 0x47b840 : state === 'reconnecting' ? 0xf59e0b : 0xe53935;
+  const embed = {
+    color,
+    title,
+    description: detail,
+    footer: { text: `VeltLauncher Bot · Node ${process.version}` },
+    timestamp: new Date().toISOString()
+  };
+  try {
+    // Use direct REST so disconnect/shutdown logs still deliver even if the WS is down
+    await fetch(`https://discord.com/api/v10/channels/${ADMIN_LOGS_CH_ID}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ embeds: [embed] }),
+      signal: AbortSignal.timeout(6000)
+    });
+  } catch (err) {
+    console.warn('[ConnLog] Failed to post connectivity log:', err?.message || err);
+  }
+}
+
 client.on('error', (err) => console.error('[Discord] Client error:', err?.message || err));
-client.on('shardError', (err, id) => console.error(`[Discord] Shard #${id} error:`, err?.message || err));
+client.on('shardError', (err, id) => {
+  console.error(`[Discord] Shard #${id} error:`, err?.message || err);
+  logBotConnectivity('offline', '🔴 Bot Connection Error', `Shard #${id} error: \`${err?.message || err}\``).catch(() => {});
+});
 client.on('shardDisconnect', (event, id) => {
   console.warn(`[Discord] Shard #${id} disconnected (code=${event?.code})`);
   if (!gatewayUnhealthySince) gatewayUnhealthySince = Date.now();
+  logBotConnectivity('offline', '🔴 Bot Disconnected', `Shard #${id} disconnected (code \`${event?.code ?? 'unknown'}\`).`).catch(() => {});
 });
 client.on('shardReconnecting', (id) => {
   console.warn(`[Discord] Shard #${id} reconnecting...`);
   if (!gatewayUnhealthySince) gatewayUnhealthySince = Date.now();
+  logBotConnectivity('reconnecting', '🟡 Bot Reconnecting', `Shard #${id} lost gateway connection and is reconnecting...`).catch(() => {});
 });
 client.on('shardResume', (id, replayed) => {
   console.log(`[Discord] Shard #${id} resumed (replayed=${replayed})`);
   gatewayUnhealthySince = 0;
+  logBotConnectivity('online', '🟢 Bot Reconnected', `Shard #${id} resumed cleanly (\`${replayed}\` replayed events · ping \`${client.ws.ping}ms\`).`).catch(() => {});
 });
 client.on('invalidated', () => {
   console.error('[Discord] Session invalidated — exiting for clean restart');
-  process.exit(1);
+  logBotConnectivity('offline', '🔴 Bot Session Invalidated', 'Discord invalidated the gateway session — restarting bot.').finally(() => process.exit(1));
 });
+
+let shuttingDown = false;
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logBotConnectivity('offline', '🔴 Bot Going Offline', `Received \`${sig}\` (host restart/stop). Uptime: \`${Math.floor(process.uptime())}s\`.`)
+      .finally(() => process.exit(0));
+  });
+}
 
 // Self-healing Gateway watchdog: if Discord WS stays disconnected/stuck > 90s, exit so Render restarts cleanly
 setInterval(() => {
@@ -685,6 +734,7 @@ function isAuthorized(interaction) {
 
 client.once('ready', async () => {
   console.log(`[DiscordManager] Logged in as ${client.user.tag}`);
+  logBotConnectivity('online', '🟢 Bot Connected & Online', `Logged in as **${client.user.tag}** · Gateway ping \`${client.ws.ping}ms\`.`).catch(() => {});
 
   // Rotating rich presence
   let statusIdx = 0;
@@ -1796,10 +1846,18 @@ client.on('messageCreate', async (message) => {
   if (!/support-questions/i.test(chName)) return;
   lastSupportQaActivityAt = Date.now();
   try {
+    const startedAt = Date.now();
     await message.channel.sendTyping();
     const isOwner = Boolean(OWNER_ID && message.author.id === OWNER_ID);
     const historyKey = `${message.channel.id}:${message.author.id}`;
     const reply = await answerSupportQuestion(content, isOwner, historyKey);
+    // Natural human-like typing delay (2.5s - 4.5s total) so replies feel real
+    const targetDelayMs = 2500 + Math.floor(Math.random() * 2000);
+    const remainingMs = targetDelayMs - (Date.now() - startedAt);
+    if (remainingMs > 0) {
+      await message.channel.sendTyping().catch(() => {});
+      await new Promise((r) => setTimeout(r, remainingMs));
+    }
     const chunks = splitDiscordText(reply, 3900);
     for (let i = 0; i < chunks.length; i++) {
       const embed = new EmbedBuilder()
