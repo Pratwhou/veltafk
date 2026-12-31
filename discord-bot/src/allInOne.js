@@ -751,13 +751,16 @@ function buildPollEmbed(poll) {
     .setTimestamp(poll.createdAt);
 }
 
+const DEFAULT_AUDIT_LOG_CH_ID = process.env.AUDIT_LOG_CHANNEL_ID || '1588264624845750507';
+
 async function sendModLog(guild, title, description, color = 0x47b840) {
-  if (!db.modlogChannelId || !guild) return;
+  const chId = db.modlogChannelId || DEFAULT_AUDIT_LOG_CH_ID;
+  if (!chId || !guild) return;
   try {
-    const ch = await guild.channels.fetch(db.modlogChannelId).catch(() => null);
+    const ch = await guild.channels.fetch(chId).catch(() => null);
     if (!ch || ch.type !== ChannelType.GuildText) return;
     await ch.send({
-      embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp()]
+      embeds: [new EmbedBuilder().setColor(color).setTitle(title).setDescription(String(description || '').slice(0, 4000)).setTimestamp()]
     });
   } catch {}
 }
@@ -1022,13 +1025,26 @@ export function registerAllInOne(client) {
     }
   }, 3 * 60 * 1000);
 
-  // Dyno / Sapphire Message Audit Logs
+  // Comprehensive Private Audit Logs (Owner + Bots only)
   client.on('messageDelete', (message) => {
-    if (!message.guild || message.author?.bot || !message.content) return;
+    if (!message.guild || message.author?.bot) return;
+    if (message.channel?.id === DEFAULT_AUDIT_LOG_CH_ID) return;
+    const files = message.attachments?.size ? `\n**Attachments:** ${[...message.attachments.values()].map((a) => a.name).join(', ')}` : '';
+    const body = message.content ? message.content.slice(0, 900) : '*(no text — image/embed/uncached)*';
     sendModLog(
       message.guild,
       '🗑️ Message Deleted',
-      `**Author:** ${message.author}\n**Channel:** ${message.channel}\n**Content:** ${message.content.slice(0, 900)}`,
+      `**Author:** ${message.author || 'Unknown'}\n**Channel:** ${message.channel}\n**Content:** ${body}${files}`,
+      0xe53935
+    );
+  });
+
+  client.on('messageDeleteBulk', (messages, channel) => {
+    if (!channel?.guild) return;
+    sendModLog(
+      channel.guild,
+      '🧹 Bulk Messages Deleted',
+      `**Channel:** ${channel}\n**Count:** \`${messages.size}\` messages purged.`,
       0xe53935
     );
   });
@@ -1036,11 +1052,113 @@ export function registerAllInOne(client) {
   client.on('messageUpdate', (oldMsg, newMsg) => {
     if (!newMsg.guild || newMsg.author?.bot || oldMsg.content === newMsg.content) return;
     if (!oldMsg.content && !newMsg.content) return;
+    if (newMsg.channel?.id === DEFAULT_AUDIT_LOG_CH_ID) return;
     sendModLog(
       newMsg.guild,
       '✏️ Message Edited',
-      `**Author:** ${newMsg.author}\n**Channel:** ${newMsg.channel}\n**Before:** ${(oldMsg.content || '—').slice(0, 400)}\n**After:** ${(newMsg.content || '—').slice(0, 400)}`,
-      0x47b840
+      `**Author:** ${newMsg.author}\n**Channel:** ${newMsg.channel}\n**Before:** ${(oldMsg.content || '—').slice(0, 450)}\n**After:** ${(newMsg.content || '—').slice(0, 450)}`,
+      0xf59e0b
+    );
+  });
+
+  client.on('guildMemberUpdate', (oldM, newM) => {
+    if (!newM.guild) return;
+    if (oldM.nickname !== newM.nickname) {
+      sendModLog(
+        newM.guild,
+        '🏷️ Nickname Changed',
+        `**Member:** ${newM} (\`${newM.user.tag}\`)\n**Before:** \`${oldM.nickname || oldM.user.username}\`\n**After:** \`${newM.nickname || newM.user.username}\``,
+        0x55aaff
+      );
+    }
+    const addedRoles = newM.roles.cache.filter((r) => !oldM.roles.cache.has(r.id));
+    const removedRoles = oldM.roles.cache.filter((r) => !newM.roles.cache.has(r.id));
+    if (addedRoles.size > 0 || removedRoles.size > 0) {
+      const parts = [`**Member:** ${newM} (\`${newM.user.tag}\`)`];
+      if (addedRoles.size > 0) parts.push(`**Added Roles:** ${addedRoles.map((r) => `${r}`).join(', ')}`);
+      if (removedRoles.size > 0) parts.push(`**Removed Roles:** ${removedRoles.map((r) => `${r}`).join(', ')}`);
+      sendModLog(newM.guild, '🛡️ Member Roles Updated', parts.join('\n'), 0x55aaff);
+    }
+    if (oldM.communicationDisabledUntilTimestamp !== newM.communicationDisabledUntilTimestamp) {
+      const until = newM.communicationDisabledUntilTimestamp;
+      sendModLog(
+        newM.guild,
+        until ? '🔇 Member Muted (Timeout)' : '🔊 Member Unmuted',
+        until
+          ? `**Member:** ${newM}\n**Until:** <t:${Math.floor(until / 1000)}:R>`
+          : `**Member:** ${newM} timeout cleared.`,
+        until ? 0xe53935 : 0x47b840
+      );
+    }
+  });
+
+  client.on('guildBanAdd', (ban) => {
+    sendModLog(ban.guild, '🔨 Member Banned', `**User:** ${ban.user.tag} (\`${ban.user.id}\`)\n**Reason:** ${ban.reason || 'No reason provided'}`, 0xe53935);
+  });
+
+  client.on('guildBanRemove', (ban) => {
+    sendModLog(ban.guild, '🔓 Member Unbanned', `**User:** ${ban.user.tag} (\`${ban.user.id}\`)`, 0x47b840);
+  });
+
+  client.on('channelCreate', (ch) => {
+    if (!ch.guild) return;
+    sendModLog(ch.guild, '➕ Channel Created', `**Channel:** ${ch} (\`${ch.name}\` · ID \`${ch.id}\`)`, 0x47b840);
+  });
+
+  client.on('channelDelete', (ch) => {
+    if (!ch.guild) return;
+    sendModLog(ch.guild, '➖ Channel Deleted', `**Name:** \`#${ch.name}\` (ID \`${ch.id}\`)`, 0xe53935);
+  });
+
+  client.on('channelUpdate', (oldCh, newCh) => {
+    if (!newCh.guild) return;
+    const changes = [];
+    if (oldCh.name !== newCh.name) changes.push(`**Name:** \`${oldCh.name}\` → \`${newCh.name}\``);
+    if (oldCh.topic !== newCh.topic) changes.push(`**Topic:** \`${(oldCh.topic || 'none').slice(0, 120)}\` → \`${(newCh.topic || 'none').slice(0, 120)}\``);
+    if (oldCh.rateLimitPerUser !== newCh.rateLimitPerUser) changes.push(`**Slowmode:** \`${oldCh.rateLimitPerUser || 0}s\` → \`${newCh.rateLimitPerUser || 0}s\``);
+    if (oldCh.parentId !== newCh.parentId) changes.push(`**Category:** \`${oldCh.parent?.name || 'none'}\` → \`${newCh.parent?.name || 'none'}\``);
+    if (changes.length > 0) {
+      sendModLog(newCh.guild, '⚙️ Channel Updated', `**Channel:** ${newCh}\n${changes.join('\n')}`, 0xf59e0b);
+    }
+  });
+
+  client.on('roleCreate', (role) => {
+    sendModLog(role.guild, '➕ Role Created', `**Role:** ${role} (\`${role.name}\` · Color \`${role.hexColor}\`)`, 0x47b840);
+  });
+
+  client.on('roleDelete', (role) => {
+    sendModLog(role.guild, '➖ Role Deleted', `**Name:** \`${role.name}\` (ID \`${role.id}\`)`, 0xe53935);
+  });
+
+  client.on('roleUpdate', (oldR, newR) => {
+    const changes = [];
+    if (oldR.name !== newR.name) changes.push(`**Name:** \`${oldR.name}\` → \`${newR.name}\``);
+    if (oldR.hexColor !== newR.hexColor) changes.push(`**Color:** \`${oldR.hexColor}\` → \`${newR.hexColor}\``);
+    if (oldR.permissions.bitfield !== newR.permissions.bitfield) changes.push('**Permissions:** Modified');
+    if (changes.length > 0) {
+      sendModLog(newR.guild, '🛡️ Role Updated', `**Role:** ${newR}\n${changes.join('\n')}`, 0xf59e0b);
+    }
+  });
+
+  client.on('voiceStateUpdate', (oldS, newS) => {
+    const guild = newS.guild || oldS.guild;
+    if (!guild || newS.member?.user?.bot) return;
+    if (!oldS.channelId && newS.channelId) {
+      sendModLog(guild, '🎙️ Voice Joined', `${newS.member} joined **${newS.channel?.name}**`, 0x47b840);
+    } else if (oldS.channelId && !newS.channelId) {
+      sendModLog(guild, '🔇 Voice Left', `${oldS.member} left **${oldS.channel?.name}**`, 0x777e8c);
+    } else if (oldS.channelId !== newS.channelId) {
+      sendModLog(guild, '🔀 Voice Switched', `${newS.member} moved **${oldS.channel?.name}** → **${newS.channel?.name}**`, 0x55aaff);
+    }
+  });
+
+  client.on('inviteCreate', (invite) => {
+    if (!invite.guild) return;
+    sendModLog(
+      invite.guild,
+      '🔗 Invite Created',
+      `**Code:** \`${invite.code}\`\n**By:** ${invite.inviter || 'Unknown'}\n**Channel:** ${invite.channel || 'Unknown'}`,
+      0x55aaff
     );
   });
 
