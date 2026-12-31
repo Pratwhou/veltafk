@@ -744,8 +744,12 @@ restoreDbFromRemote().finally(() => {
     console.log(`[VeltLauncher License] Running on http://localhost:${PORT} (${db.keys.length} keys loaded)`);
     if (BOT_INTERNAL_URL) {
       setInterval(() => {
-        fetch(`${BOT_INTERNAL_URL}/`).catch(() => {});
-      }, 4 * 60 * 1000);
+        if (db.keys.length === 0) {
+          restoreDbFromRemote().catch(() => {});
+        } else {
+          fetch(`${BOT_INTERNAL_URL}/`).catch(() => {});
+        }
+      }, 60 * 1000);
     }
   });
 });
