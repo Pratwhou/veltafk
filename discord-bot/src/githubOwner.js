@@ -38,7 +38,7 @@ export { isOwnerGithubChannel, isStrictOwner, parseGhCustomId, runPrHeuristics }
 
 const STATE_FILE = path.resolve('github-pr-state.json');
 const POLL_INTERVAL_MS = 3 * 60 * 1000;
-const SIDEKICK_MAX_STEPS = 5;
+const SIDEKICK_MAX_STEPS = 15;
 const SIDEKICK_HISTORY_MAX = 32; // 16 user/assistant pairs
 const SIDEKICK_HISTORY_TTL_MS = 2 * 60 * 60 * 1000;
 const CONFIRM_TTL_MS = 5 * 60 * 1000;
@@ -253,6 +253,15 @@ async function listPublicOwnedRepos(owner) {
   return (Array.isArray(repos) ? repos : []).filter((r) => !r.fork && !r.archived);
 }
 
+async function listAllOwnedRepos(owner) {
+  const { githubToken } = getEnvConfig();
+  if (githubToken) {
+    const repos = await ghRequest('/user/repos?affiliation=owner&sort=updated&per_page=100', { requireAuth: true });
+    return Array.isArray(repos) ? repos : [];
+  }
+  return listPublicOwnedRepos(owner);
+}
+
 async function listOpenPrs(owner, repo) {
   const prs = await ghRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&per_page=30`);
   return Array.isArray(prs) ? prs : [];
@@ -319,7 +328,7 @@ async function createIssue(owner, repo, title, body, labels = []) {
   });
 }
 
-async function readRepoFile(owner, repo, filePath, branch = 'main') {
+async function readRepoFile(owner, repo, filePath, branch = 'main', { startLine, endLine } = {}) {
   const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
   const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
   const data = await ghRequest(endpoint);
@@ -328,14 +337,60 @@ async function readRepoFile(owner, repo, filePath, branch = 'main') {
   }
   if (data.encoding === 'base64' && data.content) {
     const decoded = Buffer.from(data.content.replace(/\s/g, ''), 'base64').toString('utf8');
-    return {
-      path: data.path,
-      sha: data.sha,
-      size: data.size,
-      content: decoded.length > 4500 ? decoded.slice(0, 4500) + '\n... [truncated]' : decoded
-    };
+    const lines = decoded.split(/\r?\n/);
+    const totalLines = lines.length;
+    const s = Math.max(1, Number(startLine) || 1);
+    const e = Math.min(totalLines, Number(endLine) || Math.min(totalLines, s + 249));
+    const numbered = lines.slice(s - 1, e).map((line, i) => `${s + i}: ${line}`).join('\n');
+    const content = numbered.length > 12000 ? numbered.slice(0, 12000) + '\n... [truncated — pass narrower startLine/endLine]' : numbered;
+    return { path: data.path, sha: data.sha, size: data.size, totalLines, startLine: s, endLine: e, content };
   }
   return { path: data.path, sha: data.sha, size: data.size, content: '(binary or unsupported encoding)' };
+}
+
+async function patchRepoFile(owner, repo, filePath, target, replacement, message, branch = 'main', replaceAll = false) {
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`;
+  const existing = await ghRequest(`${endpoint}?ref=${encodeURIComponent(branch)}`, { requireAuth: true });
+  if (!existing || Array.isArray(existing) || existing.encoding !== 'base64') {
+    throw new Error(`Cannot patch "${filePath}" (missing, directory, or binary).`);
+  }
+  const raw = Buffer.from(existing.content.replace(/\s/g, ''), 'base64').toString('utf8');
+  if (!target) throw new Error('target text is required for github_patch_file.');
+  const firstIdx = raw.indexOf(target);
+  if (firstIdx === -1) {
+    throw new Error(`Target snippet not found in ${filePath}. Read the exact lines first with github_read_file.`);
+  }
+  if (!replaceAll && raw.indexOf(target, firstIdx + 1) !== -1) {
+    throw new Error(`Target snippet appears multiple times in ${filePath}. Include more surrounding context or pass replaceAll: true.`);
+  }
+  const updated = replaceAll ? raw.split(target).join(replacement) : raw.slice(0, firstIdx) + replacement + raw.slice(firstIdx + target.length);
+  const res = await ghRequest(endpoint, {
+    method: 'PUT',
+    requireAuth: true,
+    body: {
+      message: message || `Patch ${filePath}`,
+      content: Buffer.from(updated, 'utf8').toString('base64'),
+      branch,
+      sha: existing.sha
+    }
+  });
+  return { ok: true, path: filePath, branch, commitUrl: res.commit?.html_url || null, sha: res.commit?.sha || null };
+}
+
+async function deleteRepoFile(owner, repo, filePath, message, branch = 'main') {
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`;
+  const existing = await ghRequest(`${endpoint}?ref=${encodeURIComponent(branch)}`, { requireAuth: true });
+  if (!existing || Array.isArray(existing) || !existing.sha) {
+    throw new Error(`File "${filePath}" not found on branch ${branch}.`);
+  }
+  const res = await ghRequest(endpoint, {
+    method: 'DELETE',
+    requireAuth: true,
+    body: { message: message || `Delete ${filePath}`, sha: existing.sha, branch }
+  });
+  return { ok: true, deleted: filePath, branch, sha: res.commit?.sha || null };
 }
 
 async function upsertRepoFile(owner, repo, filePath, content, message, branch = 'main') {
@@ -364,12 +419,15 @@ async function upsertRepoFile(owner, repo, filePath, content, message, branch = 
   });
 }
 
-async function updateRepoMeta(owner, repo, { description, homepage, topics }) {
+async function updateRepoMeta(owner, repo, { description, homepage, topics, isPrivate, defaultBranch, archived }) {
   const results = {};
-  if (description !== undefined || homepage !== undefined) {
-    const patch = {};
-    if (description !== undefined) patch.description = description;
-    if (homepage !== undefined) patch.homepage = homepage;
+  const patch = {};
+  if (description !== undefined) patch.description = description;
+  if (homepage !== undefined) patch.homepage = homepage;
+  if (isPrivate !== undefined) patch.private = Boolean(isPrivate);
+  if (defaultBranch !== undefined) patch.default_branch = String(defaultBranch).trim();
+  if (archived !== undefined) patch.archived = Boolean(archived);
+  if (Object.keys(patch).length > 0) {
     results.repo = await ghRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
       method: 'PATCH',
       requireAuth: true,
@@ -487,8 +545,9 @@ function shouldSkipPortfolioRepo(repo, ownerLower) {
 // ---------------------------------------------------------------------------
 // 34 All-Access Sidekick Tools (compact guide to minimize prompt token burn)
 // ---------------------------------------------------------------------------
-const SIDEKICK_TOOL_GUIDE = `Tools (owner={OWNER}):
-GH: github_list_repos{} | github_scan_prs{} | github_list_prs{repo?} | github_list_issues{repo} | github_read_file{repo,path,branch?} | github_write_file{repo,path,content,message,branch?} | github_create_issue{repo,title,body,labels?} | github_comment{repo,number,body} | github_review_pr{repo,number,event:APPROVE|REQUEST_CHANGES|COMMENT,body} | github_merge_pr{repo,number,method?} | github_close{repo,number,comment?} | github_update_repo{repo,description?,homepage?,topics?} | github_create_repo{name,description?,private?} | github_list_ci_runs{repo}
+const SIDEKICK_TOOL_GUIDE = `Tools (owner={OWNER}; private VeltLauncher repo is "veltafk": app/ Android Kotlin, pc/ Desktop Node, pc-launcher/ C#, license-server/, discord-bot/):
+GH READ/SEARCH: github_list_repos{} | github_get_tree{repo,path?,branch?,recursive?,filter?} | github_search_code{repo,query} | github_read_file{repo,path,branch?,startLine?,endLine?} | github_list_branches{repo} | github_list_commits{repo,branch?,limit?} | github_get_commit{repo,sha} | github_list_prs{repo?} | github_scan_prs{} | github_list_issues{repo} | github_list_ci_runs{repo} | github_get_ci_logs{repo,runId}
+GH WRITE/SHIP: github_patch_file{repo,path,target,replacement,message,branch?,replaceAll?} | github_write_file{repo,path,content,message,branch?} | github_delete_file{repo,path,message,branch?} | github_create_branch{repo,newBranch,fromBranch?} | github_create_pr{repo,title,head,base?,body?,draft?} | github_merge_pr{repo,number,method?} | github_review_pr{repo,number,event,body} | github_comment{repo,number,body} | github_close{repo,number,comment?} | github_create_issue{repo,title,body,labels?} | github_trigger_workflow{repo,workflow,ref?,inputs?} | github_manage_releases{action:list|create|delete,repo,tag?,name?,body?,draft?,prerelease?,releaseId?} | github_update_repo{repo,description?,homepage?,topics?,private?,defaultBranch?,archived?} | github_create_repo{name,description?,private?} | github_delete_repo{repo} | github_raw_api{method,endpoint,body?}
 WEB: portfolio_list{} | portfolio_sync{dryRun?,include?} | portfolio_add_project{repo,title?,summary?,cat?:web|systems,kind?,liveUrl?,stack?,command?,highlights?} | portfolio_remove_project{id,restore?} | portfolio_update_site{heroEyebrow?,heroCopy?}
 DC: discord_server_info{} | discord_send_message{channel,content,title?} | discord_read_messages{channel,limit?} | discord_create_channel{name,type?,topic?,privateOwnerOnly?} | discord_dm_user{user,content} | discord_manage_role{user,role,action:add|remove} | discord_timeout_member{user,minutes,reason?} | discord_find_member{query} | discord_delete_channel{channel}*(confirm)* | discord_kick_or_ban{user,action:kick|ban,reason?}*(confirm)*
 LIC: license_stats{} | license_list_keys{filter?:online|active|unused|all} | license_create_key{note,amount?,unit?,adFree?} | license_revoke_key{key,revoked?} | license_reset_device{key}`;
@@ -497,11 +556,13 @@ async function executeSidekickTool(tool, args, { client, guild }) {
   const { githubOwner } = getEnvConfig();
 
   switch (tool) {
-    // --- GitHub ---
+    // --- GitHub (Unrestricted Owner Engineering) ---
     case 'github_list_repos': {
-      const repos = await listPublicOwnedRepos(githubOwner);
+      const repos = await listAllOwnedRepos(githubOwner);
       return repos.map((r) => ({
         name: r.name,
+        private: Boolean(r.private),
+        defaultBranch: r.default_branch || 'main',
         language: r.language,
         license: r.license?.spdx_id || null,
         stars: r.stargazers_count,
@@ -510,11 +571,37 @@ async function executeSidekickTool(tool, args, { client, guild }) {
         url: r.html_url
       }));
     }
+    case 'github_get_tree': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const branch = String(args.branch || 'main').trim();
+      const subPath = String(args.path || '').trim().replace(/^\/+|\/+$/g, '');
+      const filter = String(args.filter || '').trim().toLowerCase();
+      if (args.recursive || filter) {
+        const tree = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+        let items = (Array.isArray(tree?.tree) ? tree.tree : []).map((t) => ({ path: t.path, type: t.type, size: t.size }));
+        if (subPath) items = items.filter((i) => i.path === subPath || i.path.startsWith(`${subPath}/`));
+        if (filter) items = items.filter((i) => i.path.toLowerCase().includes(filter));
+        return { repo, branch, totalMatched: items.length, items: items.slice(0, 200) };
+      }
+      const encPath = subPath ? `/${subPath.split('/').map(encodeURIComponent).join('/')}` : '';
+      const data = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/contents${encPath}?ref=${encodeURIComponent(branch)}`);
+      const list = Array.isArray(data) ? data : [data];
+      return { repo, branch, path: subPath || '/', items: list.map((i) => ({ name: i.name, path: i.path, type: i.type, size: i.size })) };
+    }
+    case 'github_search_code': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const q = `${String(args.query || '').trim()} repo:${githubOwner}/${repo}`;
+      const res = await ghRequest(`/search/code?q=${encodeURIComponent(q)}&per_page=20`, { requireAuth: true });
+      return {
+        totalCount: res?.total_count || 0,
+        items: (Array.isArray(res?.items) ? res.items : []).map((i) => ({ path: i.path, name: i.name, url: i.html_url }))
+      };
+    }
     case 'github_scan_prs': {
       return pollIncomingPrs(client, { forceReport: true });
     }
     case 'github_list_prs': {
-      const targets = args.repo ? [{ name: String(args.repo).trim() }] : await listPublicOwnedRepos(githubOwner);
+      const targets = args.repo ? [{ name: String(args.repo).trim() }] : await listAllOwnedRepos(githubOwner);
       const out = [];
       for (const t of targets) {
         const prs = await listOpenPrs(githubOwner, t.name).catch(() => []);
@@ -532,18 +619,106 @@ async function executeSidekickTool(tool, args, { client, guild }) {
         .map((i) => ({ number: i.number, title: i.title, labels: i.labels?.map((l) => l.name) || [], url: i.html_url }));
     }
     case 'github_read_file': {
-      return readRepoFile(githubOwner, String(args.repo || '').trim(), String(args.path || '').trim(), String(args.branch || 'main').trim());
+      return readRepoFile(
+        githubOwner,
+        String(args.repo || 'veltafk').trim(),
+        String(args.path || '').trim(),
+        String(args.branch || 'main').trim(),
+        { startLine: args.startLine, endLine: args.endLine }
+      );
+    }
+    case 'github_patch_file': {
+      return patchRepoFile(
+        githubOwner,
+        String(args.repo || 'veltafk').trim(),
+        String(args.path || '').trim(),
+        String(args.target ?? ''),
+        String(args.replacement ?? ''),
+        String(args.message || 'Patch file via Owner Coding Agent').trim(),
+        String(args.branch || 'main').trim(),
+        Boolean(args.replaceAll)
+      );
     }
     case 'github_write_file': {
       const res = await upsertRepoFile(
         githubOwner,
-        String(args.repo || '').trim(),
+        String(args.repo || 'veltafk').trim(),
         String(args.path || '').trim(),
         String(args.content ?? ''),
-        String(args.message || 'Update file via Owner Sidekick').trim(),
+        String(args.message || 'Update file via Owner Coding Agent').trim(),
         String(args.branch || 'main').trim()
       );
       return { ok: true, commitUrl: res.commit?.html_url || null, sha: res.commit?.sha || null };
+    }
+    case 'github_delete_file': {
+      return deleteRepoFile(
+        githubOwner,
+        String(args.repo || 'veltafk').trim(),
+        String(args.path || '').trim(),
+        String(args.message || 'Delete file via Owner Coding Agent').trim(),
+        String(args.branch || 'main').trim()
+      );
+    }
+    case 'github_list_branches': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const list = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/branches?per_page=50`);
+      return (Array.isArray(list) ? list : []).map((b) => ({ name: b.name, sha: b.commit?.sha?.slice(0, 8), protected: Boolean(b.protected) }));
+    }
+    case 'github_create_branch': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const newBranch = String(args.newBranch || '').trim();
+      const fromBranch = String(args.fromBranch || 'main').trim();
+      const refData = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodeURIComponent(fromBranch)}`, { requireAuth: true });
+      const created = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/git/refs`, {
+        method: 'POST',
+        requireAuth: true,
+        body: { ref: `refs/heads/${newBranch}`, sha: refData.object.sha }
+      });
+      return { ok: true, branch: newBranch, sha: created.object?.sha };
+    }
+    case 'github_create_pr': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const pr = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/pulls`, {
+        method: 'POST',
+        requireAuth: true,
+        body: {
+          title: String(args.title || '').trim(),
+          head: String(args.head || '').trim(),
+          base: String(args.base || 'main').trim(),
+          body: String(args.body || ''),
+          draft: Boolean(args.draft)
+        }
+      });
+      return { ok: true, number: pr.number, url: pr.html_url };
+    }
+    case 'github_list_commits': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const branch = String(args.branch || 'main').trim();
+      const limit = Math.min(25, Math.max(1, Number(args.limit) || 10));
+      const list = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=${limit}`);
+      return (Array.isArray(list) ? list : []).map((c) => ({
+        sha: c.sha?.slice(0, 8),
+        message: c.commit?.message?.split('\n')[0],
+        author: c.commit?.author?.name,
+        date: c.commit?.author?.date
+      }));
+    }
+    case 'github_get_commit': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const sha = String(args.sha || '').trim();
+      const c = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`);
+      return {
+        sha: c.sha?.slice(0, 8),
+        message: c.commit?.message,
+        stats: c.stats,
+        files: (Array.isArray(c.files) ? c.files : []).slice(0, 20).map((f) => ({
+          filename: f.filename,
+          status: f.status,
+          additions: f.additions,
+          deletions: f.deletions,
+          patch: f.patch ? f.patch.slice(0, 1200) : ''
+        }))
+      };
     }
     case 'github_create_issue': {
       const labels = Array.isArray(args.labels) ? args.labels.map(String) : [];
@@ -574,7 +749,10 @@ async function executeSidekickTool(tool, args, { client, guild }) {
       await updateRepoMeta(githubOwner, String(args.repo || '').trim(), {
         description: args.description !== undefined ? String(args.description) : undefined,
         homepage: args.homepage !== undefined ? String(args.homepage) : undefined,
-        topics: Array.isArray(args.topics) ? args.topics.map(String) : undefined
+        topics: Array.isArray(args.topics) ? args.topics.map(String) : undefined,
+        isPrivate: args.private !== undefined ? Boolean(args.private) : undefined,
+        defaultBranch: args.defaultBranch !== undefined ? String(args.defaultBranch) : undefined,
+        archived: args.archived !== undefined ? Boolean(args.archived) : undefined
       });
       return { ok: true, repo: args.repo };
     }
@@ -590,16 +768,81 @@ async function executeSidekickTool(tool, args, { client, guild }) {
       });
       return { ok: true, name: created.full_name, url: created.html_url, private: created.private };
     }
-    case 'github_list_ci_runs': {
+    case 'github_delete_repo': {
       const repo = String(args.repo || '').trim();
-      const data = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/actions/runs?per_page=6`);
+      await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}`, {
+        method: 'DELETE',
+        requireAuth: true
+      });
+      return { ok: true, deletedRepo: `${githubOwner}/${repo}` };
+    }
+    case 'github_list_ci_runs': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const data = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/actions/runs?per_page=8`);
       return (Array.isArray(data?.workflow_runs) ? data.workflow_runs : []).map((r) => ({
+        id: r.id,
         name: r.name,
         status: r.status,
         conclusion: r.conclusion,
         branch: r.head_branch,
         url: r.html_url
       }));
+    }
+    case 'github_get_ci_logs': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const runId = Number(args.runId);
+      const data = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/actions/runs/${runId}/jobs`);
+      return (Array.isArray(data?.jobs) ? data.jobs : []).map((j) => ({
+        name: j.name,
+        status: j.status,
+        conclusion: j.conclusion,
+        steps: (j.steps || []).map((s) => ({ name: s.name, conclusion: s.conclusion }))
+      }));
+    }
+    case 'github_trigger_workflow': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const workflow = String(args.workflow || '').trim();
+      const ref = String(args.ref || 'main').trim();
+      await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, {
+        method: 'POST',
+        requireAuth: true,
+        body: { ref, inputs: args.inputs && typeof args.inputs === 'object' ? args.inputs : {} }
+      });
+      return { ok: true, triggered: workflow, repo, ref };
+    }
+    case 'github_manage_releases': {
+      const repo = String(args.repo || 'veltafk').trim();
+      const action = String(args.action || 'list').toLowerCase();
+      if (action === 'create') {
+        const created = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/releases`, {
+          method: 'POST',
+          requireAuth: true,
+          body: {
+            tag_name: String(args.tag || '').trim(),
+            name: String(args.name || args.tag || '').trim(),
+            body: String(args.body || ''),
+            draft: Boolean(args.draft),
+            prerelease: Boolean(args.prerelease)
+          }
+        });
+        return { ok: true, id: created.id, tag: created.tag_name, url: created.html_url };
+      }
+      if (action === 'delete') {
+        const id = Number(args.releaseId);
+        await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/releases/${id}`, {
+          method: 'DELETE',
+          requireAuth: true
+        });
+        return { ok: true, deletedReleaseId: id };
+      }
+      const list = await ghRequest(`/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(repo)}/releases?per_page=15`);
+      return (Array.isArray(list) ? list : []).map((r) => ({ id: r.id, tag: r.tag_name, name: r.name, draft: r.draft, url: r.html_url }));
+    }
+    case 'github_raw_api': {
+      const method = String(args.method || 'GET').toUpperCase();
+      const endpoint = String(args.endpoint || '').trim();
+      if (!endpoint.startsWith('/')) throw new Error('endpoint must start with "/" (e.g. /repos/Pratwhou/veltafk/labels)');
+      return ghRequest(endpoint, { method, requireAuth: true, body: args.body });
     }
 
     // --- Discord Server ---
@@ -1518,11 +1761,12 @@ export async function handleGithubChannelMessage(message, deps = {}) {
   await message.channel.sendTyping().catch(() => {});
 
   const systemPrompt =
-    `You are **Pratik's Owner AI Sidekick** inside private #owner-github (owner-locked). ` +
-    `Chat naturally on any topic and use live tools for GitHub (${githubOwner}), Discord (${message.guild?.name || 'VeltLauncher'}), or VeltLauncher licenses. ` +
-    `Never print secrets/tokens/env values. When live data/action is needed, emit ONLY:\n` +
+    `You are **Pratik's Unrestricted Owner AI Engineering Agent** inside private #owner-github (strictly owner-locked). ` +
+    `You have full GitHub coding & repo authority across ALL of ${githubOwner}'s public & private repos (including "veltafk" — VeltLauncher Android/PC/License/Bot), plus Discord (${message.guild?.name || 'VeltLauncher'}), Portfolio, and VeltLauncher licenses. ` +
+    `When asked to add a feature or fix a bug on VeltLauncher or any repo: explore files with github_get_tree/github_search_code, read exact line ranges with github_read_file, apply surgical edits with github_patch_file (or create new files with github_write_file), and commit directly (or on a branch + PR if asked). ` +
+    `Never print raw secrets/tokens/env values. When live data/action is needed, emit ONLY:\n` +
     '```tool\n{"tool":"name","args":{...}}\n```\n' +
-    `Wait for tool results; never fabricate success. Otherwise reply directly in concise Markdown.\n` +
+    `Wait for tool results; never fabricate success. Otherwise reply directly in concise Markdown with commit/PR links.\n` +
     SIDEKICK_TOOL_GUIDE.replace('{OWNER}', githubOwner);
 
   const history = getHistory(message.channel.id);
@@ -1539,7 +1783,7 @@ export async function handleGithubChannelMessage(message, deps = {}) {
 
   try {
     for (let step = 0; step < SIDEKICK_MAX_STEPS; step++) {
-      const llmResult = await callLlmWithFallback(workingMessages, { maxTokens: 1536, temperature: 0.4 });
+      const llmResult = await callLlmWithFallback(workingMessages, { maxTokens: 4096, temperature: 0.3 });
       const raw = llmResult.text;
       if (!raw) {
         let localReply = null;
@@ -1589,7 +1833,7 @@ export async function handleGithubChannelMessage(message, deps = {}) {
           content: `Tool result (${parsed.tool}): Queued for owner confirmation via buttons. Briefly tell the owner to click Confirm or Cancel below to execute: ${toolResult.summary}`
         });
       } else {
-        const serialized = JSON.stringify(toolResult).slice(0, 4800);
+        const serialized = JSON.stringify(toolResult).slice(0, 14000);
         workingMessages.push({ role: 'assistant', content: `\`\`\`tool\n${JSON.stringify({ tool: parsed.tool, args: parsed.args })}\n\`\`\`` });
         workingMessages.push({ role: 'user', content: `Tool result (${parsed.tool}):\n${serialized}` });
       }

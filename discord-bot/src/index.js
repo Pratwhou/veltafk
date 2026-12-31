@@ -20,6 +20,7 @@ import { callLlmWithFallback } from './llmClient.js';
 import { shouldPurgeSupportQa } from './supportQaPurge.js';
 import {
   ActionRowBuilder,
+  ActivityType,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
@@ -684,6 +685,24 @@ function isAuthorized(interaction) {
 
 client.once('ready', async () => {
   console.log(`[DiscordManager] Logged in as ${client.user.tag}`);
+
+  // Rotating rich presence
+  let statusIdx = 0;
+  const updatePresence = async () => {
+    try {
+      const g = GUILD_ID ? await client.guilds.fetch(GUILD_ID).catch(() => null) : null;
+      const count = g?.memberCount || 0;
+      const activities = [
+        { name: count ? `${count} members · VeltLauncher` : 'VeltLauncher v2.0.4', type: ActivityType.Watching },
+        { name: 'Minecraft Java & Bedrock AFK', type: ActivityType.Playing },
+        { name: '#support-questions & #tickets', type: ActivityType.Listening }
+      ];
+      const next = activities[statusIdx++ % activities.length];
+      client.user?.setPresence({ status: 'online', activities: [next] });
+    } catch {}
+  };
+  updatePresence();
+  setInterval(updatePresence, 5 * 60 * 1000);
   const rest = new REST({ version: '10' }).setToken(TOKEN);
   try {
     if (GUILD_ID) {

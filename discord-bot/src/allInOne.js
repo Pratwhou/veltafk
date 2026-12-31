@@ -44,7 +44,22 @@ function loadData() {
         autoroleId: parsed.autoroleId || null,
         modlogChannelId: parsed.modlogChannelId || null,
         stickies: parsed.stickies || {},
-        afk: parsed.afk || {}
+        afk: parsed.afk || {},
+        welcome: {
+          enabled: false,
+          channelId: null,
+          message: 'Welcome {user} to **{server}**! You are member **#{count}** — grab the latest build in #downloads or ask anything in #support-questions.',
+          goodbyeEnabled: false,
+          ...(parsed.welcome || {})
+        },
+        xp: parsed.xp || {},
+        xpConfig: {
+          enabled: true,
+          announceLevelUp: true,
+          ...(parsed.xpConfig || {})
+        },
+        polls: parsed.polls || {},
+        reminders: Array.isArray(parsed.reminders) ? parsed.reminders : []
       };
     }
   } catch {}
@@ -57,7 +72,17 @@ function loadData() {
     autoroleId: null,
     modlogChannelId: null,
     stickies: {},
-    afk: {}
+    afk: {},
+    welcome: {
+      enabled: false,
+      channelId: null,
+      message: 'Welcome {user} to **{server}**! You are member **#{count}** — grab the latest build in #downloads or ask anything in #support-questions.',
+      goodbyeEnabled: false
+    },
+    xp: {},
+    xpConfig: { enabled: true, announceLevelUp: true },
+    polls: {},
+    reminders: []
   };
 }
 
@@ -460,8 +485,75 @@ export const allInOneCommands = [
   new SlashCommandBuilder()
     .setName('sticky-remove')
     .setDescription('[Sapphire] Remove the sticky message from this channel')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
+
+  new SlashCommandBuilder()
+    .setName('welcome-config')
+    .setDescription('Configure welcome & goodbye cards for new members')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addBooleanOption((o) => o.setName('enabled').setDescription('Enable or disable welcome cards'))
+    .addChannelOption((o) => o.setName('channel').setDescription('Welcome channel'))
+    .addStringOption((o) => o.setName('message').setDescription('Custom message ({user}, {server}, {count})'))
+    .addBooleanOption((o) => o.setName('goodbye').setDescription('Also post a goodbye card when members leave')),
+
+  new SlashCommandBuilder()
+    .setName('rank')
+    .setDescription('Check your (or a member\'s) server XP, level & rank')
+    .addUserOption((o) => o.setName('member').setDescription('Member to check')),
+
+  new SlashCommandBuilder()
+    .setName('leaderboard')
+    .setDescription('View the top 10 most active members by XP & level'),
+
+  new SlashCommandBuilder()
+    .setName('xp-config')
+    .setDescription('Enable or disable the server XP & level-up system')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addBooleanOption((o) => o.setName('enabled').setDescription('Enable passive chat XP'))
+    .addBooleanOption((o) => o.setName('announce').setDescription('Announce level-ups in chat')),
+
+  new SlashCommandBuilder()
+    .setName('poll')
+    .setDescription('Create a live interactive button poll with real-time percentage bars')
+    .addStringOption((o) => o.setName('question').setDescription('Poll question').setRequired(true))
+    .addStringOption((o) => o.setName('option1').setDescription('Option 1').setRequired(true))
+    .addStringOption((o) => o.setName('option2').setDescription('Option 2').setRequired(true))
+    .addStringOption((o) => o.setName('option3').setDescription('Option 3 (optional)'))
+    .addStringOption((o) => o.setName('option4').setDescription('Option 4 (optional)'))
+    .addStringOption((o) => o.setName('option5').setDescription('Option 5 (optional)')),
+
+  new SlashCommandBuilder()
+    .setName('remind')
+    .setDescription('Set a persistent reminder (survives bot restarts)')
+    .addStringOption((o) => o.setName('duration').setDescription('e.g. 10m, 2h, 1d').setRequired(true))
+    .addStringOption((o) => o.setName('message').setDescription('What to remind you about').setRequired(true))
 ].map((c) => c.toJSON());
+
+const xpCooldowns = new Map();
+function levelFromXp(xp) {
+  return Math.floor(0.1 * Math.sqrt(Math.max(0, Number(xp) || 0)));
+}
+function xpForLevel(lvl) {
+  return Math.ceil((lvl / 0.1) ** 2);
+}
+function buildPollEmbed(poll) {
+  const votes = poll.votes || {};
+  const counts = poll.options.map((_, idx) => Object.values(votes).filter((v) => v === idx).length);
+  const total = counts.reduce((a, b) => a + b, 0);
+  const lines = poll.options.map((opt, idx) => {
+    const c = counts[idx];
+    const pct = total > 0 ? Math.round((c / total) * 100) : 0;
+    const filled = Math.round(pct / 10);
+    const bar = '🟩'.repeat(filled) + '⬛'.repeat(10 - filled);
+    return `**${idx + 1}. ${opt}**\n${bar} **${pct}%** (${c} vote${c === 1 ? '' : 's'})`;
+  });
+  return new EmbedBuilder()
+    .setColor(0x47b840)
+    .setTitle(`📊 ${poll.question}`)
+    .setDescription(lines.join('\n\n'))
+    .setFooter({ text: `Total votes: ${total} • Click a button below to vote or switch` })
+    .setTimestamp(poll.createdAt);
+}
 
 async function sendModLog(guild, title, description, color = 0x47b840) {
   if (!db.modlogChannelId || !guild) return;
@@ -628,6 +720,23 @@ export function registerAllInOne(client) {
       const role = member.guild.roles.cache.get(db.autoroleId) || (await member.guild.roles.fetch(db.autoroleId).catch(() => null));
       if (role) await member.roles.add(role, 'VeltLauncher AutoRole').catch(() => {});
     }
+    if (db.welcome?.enabled && db.welcome.channelId) {
+      const wCh = await member.guild.channels.fetch(db.welcome.channelId).catch(() => null);
+      if (wCh && wCh.type === ChannelType.GuildText) {
+        const text = String(db.welcome.message || 'Welcome {user} to **{server}**!')
+          .replace(/\{user\}/gi, `${member}`)
+          .replace(/\{server\}/gi, member.guild.name)
+          .replace(/\{count\}/gi, String(member.guild.memberCount));
+        const wEmbed = new EmbedBuilder()
+          .setColor(0x47b840)
+          .setTitle(`👋 Welcome to ${member.guild.name}!`)
+          .setDescription(text)
+          .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+          .setFooter({ text: `Member #${member.guild.memberCount}` })
+          .setTimestamp();
+        wCh.send({ content: `${member}`, embeds: [wEmbed] }).catch(() => {});
+      }
+    }
     sendModLog(
       member.guild,
       '📥 Member Joined',
@@ -636,7 +745,20 @@ export function registerAllInOne(client) {
     );
   });
 
-  client.on('guildMemberRemove', (member) => {
+  client.on('guildMemberRemove', async (member) => {
+    if (db.welcome?.enabled && db.welcome.goodbyeEnabled && db.welcome.channelId) {
+      const wCh = await member.guild.channels.fetch(db.welcome.channelId).catch(() => null);
+      if (wCh && wCh.type === ChannelType.GuildText) {
+        wCh.send({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(0x777e8c)
+              .setDescription(`👋 **${member.user?.tag || 'A member'}** left **${member.guild.name}** (${member.guild.memberCount} members left).`)
+              .setTimestamp()
+          ]
+        }).catch(() => {});
+      }
+    }
     sendModLog(
       member.guild,
       '📤 Member Left',
@@ -644,6 +766,30 @@ export function registerAllInOne(client) {
       0xe53935
     );
   });
+
+  // Persistent reminder scheduler (checks every 15s)
+  setInterval(async () => {
+    if (!Array.isArray(db.reminders) || db.reminders.length === 0) return;
+    const now = Date.now();
+    const due = db.reminders.filter((r) => r.dueAt <= now);
+    if (due.length === 0) return;
+    db.reminders = db.reminders.filter((r) => r.dueAt > now);
+    saveData();
+    for (const r of due) {
+      try {
+        const ch = r.channelId ? await client.channels.fetch(r.channelId).catch(() => null) : null;
+        if (ch && ch.type === ChannelType.GuildText) {
+          await ch.send({
+            content: `⏰ <@${r.userId}> **Reminder:** ${r.message}`,
+            allowedMentions: { users: [r.userId] }
+          });
+        } else {
+          const u = await client.users.fetch(r.userId).catch(() => null);
+          if (u) await u.send(`⏰ **Reminder:** ${r.message}`).catch(() => {});
+        }
+      } catch {}
+    }
+  }, 15_000);
 
   // Dyno / Sapphire Message Audit Logs
   client.on('messageDelete', (message) => {
@@ -791,11 +937,57 @@ export function registerAllInOne(client) {
         }
       }
     }
+
+    // 4. Passive Chat XP & Leveling (60s anti-spam cooldown)
+    if (db.xpConfig?.enabled !== false && (message.content || '').trim().length >= 3) {
+      const now = Date.now();
+      const lastXp = xpCooldowns.get(message.author.id) || 0;
+      if (now - lastXp >= 60_000) {
+        xpCooldowns.set(message.author.id, now);
+        const rec = db.xp[message.author.id] || { xp: 0, messages: 0, tag: message.author.username };
+        const oldLvl = levelFromXp(rec.xp);
+        const gain = 15 + Math.floor(Math.random() * 11);
+        rec.xp += gain;
+        rec.messages = (rec.messages || 0) + 1;
+        rec.tag = message.author.username;
+        db.xp[message.author.id] = rec;
+        saveData();
+        const newLvl = levelFromXp(rec.xp);
+        if (newLvl > oldLvl && db.xpConfig?.announceLevelUp !== false) {
+          message.channel
+            .send({
+              embeds: [
+                new EmbedBuilder()
+                  .setColor(0x47b840)
+                  .setDescription(`🎉 ${message.author} leveled up to **Level ${newLvl}**! (\`${rec.xp} XP\`)`)
+              ]
+            })
+            .catch(() => {});
+        }
+      }
+    }
   });
 }
 
 export async function handleAllInOneButton(interaction) {
   const { customId, guild, user } = interaction;
+
+  // Interactive Poll Vote Button
+  if (customId.startsWith('pollvote_')) {
+    const parts = customId.split('_'); // pollvote_<pollId>_<optIdx>
+    const pollId = parts[1];
+    const optIdx = Number(parts[2]);
+    const poll = db.polls?.[pollId];
+    if (!poll || !Number.isInteger(optIdx) || optIdx < 0 || optIdx >= poll.options.length) {
+      await interaction.reply({ content: 'This poll is no longer active.', ephemeral: true });
+      return true;
+    }
+    poll.votes = poll.votes || {};
+    poll.votes[user.id] = optIdx;
+    saveData();
+    await interaction.update({ embeds: [buildPollEmbed(poll)] });
+    return true;
+  }
 
   // Check My Invites Button
   if (customId === 'gw_invites') {
@@ -1223,6 +1415,116 @@ export async function handleAllInOneCommand(interaction, client) {
     delete db.stickies[interaction.channel.id];
     saveData();
     await interaction.reply({ content: 'Removed sticky message from this channel.', ephemeral: true });
+    return true;
+  }
+
+  if (commandName === 'welcome-config') {
+    const enabled = interaction.options.getBoolean('enabled');
+    const ch = interaction.options.getChannel('channel');
+    const msg = interaction.options.getString('message');
+    const goodbye = interaction.options.getBoolean('goodbye');
+    if (enabled !== null) db.welcome.enabled = enabled;
+    if (ch) db.welcome.channelId = ch.id;
+    if (msg) db.welcome.message = msg.slice(0, 600);
+    if (goodbye !== null) db.welcome.goodbyeEnabled = goodbye;
+    saveData();
+    await interaction.reply({
+      content: `✅ Welcome cards **${db.welcome.enabled ? 'enabled' : 'disabled'}** · Channel: ${db.welcome.channelId ? `<#${db.welcome.channelId}>` : 'not set'} · Goodbye: **${db.welcome.goodbyeEnabled ? 'on' : 'off'}**.`,
+      ephemeral: true
+    });
+    return true;
+  }
+
+  if (commandName === 'rank') {
+    const target = interaction.options.getUser('member') || interaction.user;
+    const rec = db.xp?.[target.id] || { xp: 0, messages: 0 };
+    const lvl = levelFromXp(rec.xp);
+    const curFloor = xpForLevel(lvl);
+    const nextFloor = xpForLevel(lvl + 1);
+    const progress = Math.max(0, Math.min(1, (rec.xp - curFloor) / Math.max(1, nextFloor - curFloor)));
+    const bar = '🟩'.repeat(Math.round(progress * 10)) + '⬛'.repeat(10 - Math.round(progress * 10));
+    const sorted = Object.entries(db.xp || {}).sort((a, b) => (b[1]?.xp || 0) - (a[1]?.xp || 0));
+    const rankPos = sorted.findIndex(([id]) => id === target.id) + 1;
+    const embed = new EmbedBuilder()
+      .setColor(0x47b840)
+      .setTitle(`🏅 Rank — ${target.username}`)
+      .setThumbnail(target.displayAvatarURL({ size: 128 }))
+      .setDescription(
+        [
+          `**Rank:** ${rankPos > 0 ? `#${rankPos}` : 'Unranked'} · **Level:** \`${lvl}\` · **XP:** \`${rec.xp}\``,
+          `${bar} \`${rec.xp - curFloor} / ${nextFloor - curFloor} XP\` to Level ${lvl + 1}`,
+          `**Messages counted:** \`${rec.messages || 0}\``
+        ].join('\n')
+      );
+    await interaction.reply({ embeds: [embed] });
+    return true;
+  }
+
+  if (commandName === 'leaderboard') {
+    const sorted = Object.entries(db.xp || {})
+      .sort((a, b) => (b[1]?.xp || 0) - (a[1]?.xp || 0))
+      .slice(0, 10);
+    if (sorted.length === 0) {
+      await interaction.reply({ content: 'No XP recorded yet — start chatting to climb the leaderboard!', ephemeral: true });
+      return true;
+    }
+    const medals = ['🥇', '🥈', '🥉'];
+    const lines = sorted.map(([id, rec], i) => `${medals[i] || `**#${i + 1}**`} <@${id}> — Level **${levelFromXp(rec.xp)}** (\`${rec.xp} XP\`)`);
+    const embed = new EmbedBuilder()
+      .setColor(0x47b840)
+      .setTitle(`🏆 ${guild.name} — Top Active Members`)
+      .setDescription(lines.join('\n'))
+      .setTimestamp();
+    await interaction.reply({ embeds: [embed] });
+    return true;
+  }
+
+  if (commandName === 'xp-config') {
+    const enabled = interaction.options.getBoolean('enabled');
+    const announce = interaction.options.getBoolean('announce');
+    if (enabled !== null) db.xpConfig.enabled = enabled;
+    if (announce !== null) db.xpConfig.announceLevelUp = announce;
+    saveData();
+    await interaction.reply({
+      content: `✅ XP System: **${db.xpConfig.enabled ? 'ON' : 'OFF'}** · Level-Up Announcements: **${db.xpConfig.announceLevelUp ? 'ON' : 'OFF'}**.`,
+      ephemeral: true
+    });
+    return true;
+  }
+
+  if (commandName === 'poll') {
+    const question = interaction.options.getString('question', true).trim();
+    const options = ['option1', 'option2', 'option3', 'option4', 'option5']
+      .map((k) => interaction.options.getString(k)?.trim())
+      .filter(Boolean);
+    const pollId = Date.now().toString(36);
+    const poll = { id: pollId, question, options, votes: {}, createdAt: Date.now(), authorId: interaction.user.id };
+    db.polls[pollId] = poll;
+    saveData();
+    const row = new ActionRowBuilder().addComponents(
+      options.map((opt, idx) =>
+        new ButtonBuilder()
+          .setCustomId(`pollvote_${pollId}_${idx}`)
+          .setLabel(`${idx + 1}. ${opt.slice(0, 68)}`)
+          .setStyle(ButtonStyle.Secondary)
+      )
+    );
+    await interaction.reply({ embeds: [buildPollEmbed(poll)], components: [row] });
+    return true;
+  }
+
+  if (commandName === 'remind') {
+    const durStr = interaction.options.getString('duration', true).trim();
+    const msg = interaction.options.getString('message', true).trim().slice(0, 400);
+    const durMs = parseDurationMs(durStr);
+    if (!durMs || durMs < 10_000 || durMs > 90 * 86_400_000) {
+      await interaction.reply({ content: 'Invalid duration. Try `10m`, `2h`, or `3d`.', ephemeral: true });
+      return true;
+    }
+    const dueAt = Date.now() + durMs;
+    db.reminders.push({ id: Date.now().toString(36), userId: interaction.user.id, channelId: interaction.channel.id, message: msg, dueAt });
+    saveData();
+    await interaction.reply({ content: `⏰ Got it! I'll remind you <t:${Math.floor(dueAt / 1000)}:R>: **${msg}**`, ephemeral: true });
     return true;
   }
 

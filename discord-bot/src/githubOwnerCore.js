@@ -3,13 +3,22 @@ import path from 'node:path';
 export const CHANNEL_PATTERN = /owner-github/i;
 
 export const SIDEKICK_TOOL_NAMES = new Set([
-  // GitHub (14)
+  // GitHub (28 — unrestricted owner engineering & repo management)
   'github_list_repos',
   'github_scan_prs',
   'github_list_prs',
   'github_list_issues',
+  'github_get_tree',
+  'github_search_code',
   'github_read_file',
   'github_write_file',
+  'github_patch_file',
+  'github_delete_file',
+  'github_list_branches',
+  'github_create_branch',
+  'github_create_pr',
+  'github_list_commits',
+  'github_get_commit',
   'github_create_issue',
   'github_comment',
   'github_review_pr',
@@ -17,7 +26,12 @@ export const SIDEKICK_TOOL_NAMES = new Set([
   'github_close',
   'github_update_repo',
   'github_create_repo',
+  'github_delete_repo',
   'github_list_ci_runs',
+  'github_get_ci_logs',
+  'github_trigger_workflow',
+  'github_manage_releases',
+  'github_raw_api',
   // Discord (10)
   'discord_server_info',
   'discord_send_message',

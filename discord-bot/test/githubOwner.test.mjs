@@ -67,11 +67,15 @@ describe('parseGhCustomId', () => {
 });
 
 describe('stripThinkingTags & parseSidekickStep', () => {
-  it('defines 34 sidekick tools and marks destructive ones dangerous', () => {
-    assert.equal(SIDEKICK_TOOL_NAMES.size, 34);
+  it('defines 48 sidekick tools including unrestricted GitHub coding tools', () => {
+    assert.equal(SIDEKICK_TOOL_NAMES.size, 48);
     assert.equal(DANGEROUS_TOOLS.has('discord_delete_channel'), true);
     assert.equal(DANGEROUS_TOOLS.has('discord_kick_or_ban'), true);
     assert.equal(DANGEROUS_TOOLS.has('github_list_repos'), false);
+    assert.equal(SIDEKICK_TOOL_NAMES.has('github_patch_file'), true);
+    assert.equal(SIDEKICK_TOOL_NAMES.has('github_get_tree'), true);
+    assert.equal(SIDEKICK_TOOL_NAMES.has('github_search_code'), true);
+    assert.equal(SIDEKICK_TOOL_NAMES.has('github_raw_api'), true);
     assert.equal(SIDEKICK_TOOL_NAMES.has('portfolio_sync'), true);
   });
 
