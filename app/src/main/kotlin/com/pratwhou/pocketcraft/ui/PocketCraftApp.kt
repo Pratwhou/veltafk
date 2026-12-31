@@ -580,8 +580,15 @@ private fun TopBar(
                                     .clip(CircleShape)
                                     .background(sDot)
                             )
+                            val sessTimer = if (sess.connectionState == ConnectionState.ONLINE && sess.connectedAtMs != null) {
+                                val es = ((System.currentTimeMillis() - sess.connectedAtMs) / 1000L).coerceAtLeast(0L)
+                                val eh = es / 3600L
+                                val em = (es % 3600L) / 60L
+                                val ec = es % 60L
+                                if (eh > 0L) " · ${eh}h${String.format("%02d", em)}m" else " · ${String.format("%02d:%02d", em, ec)}"
+                            } else ""
                             Text(
-                                text = "${sess.username ?: sess.server.accountLabel} · ${sess.server.name}",
+                                text = "${sess.username ?: sess.server.accountLabel} · ${sess.server.name}$sessTimer",
                                 color = if (sess.selected) c.accent else c.inkPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = if (sess.selected) FontWeight.SemiBold else FontWeight.Medium,
@@ -2521,6 +2528,126 @@ private fun AfkTab(state: PocketCraftUiState) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Prominent Live AFK Session Timer + Auto-Stop Countdown Card
+        val afkConnectedAt = state.connectedAtMs
+        val isOnlineNow = afkConnectedAt != null && state.connectionState == ConnectionState.ONLINE
+        var afkElapsedSec by remember(afkConnectedAt, isOnlineNow) {
+            mutableStateOf(
+                if (isOnlineNow && afkConnectedAt != null) ((System.currentTimeMillis() - afkConnectedAt) / 1000L).coerceAtLeast(0L) else 0L
+            )
+        }
+        LaunchedEffect(afkConnectedAt, isOnlineNow) {
+            if (isOnlineNow && afkConnectedAt != null) {
+                while (true) {
+                    afkElapsedSec = ((System.currentTimeMillis() - afkConnectedAt) / 1000L).coerceAtLeast(0L)
+                    kotlinx.coroutines.delay(1000L)
+                }
+            } else {
+                afkElapsedSec = 0L
+            }
+        }
+        val tHrs = afkElapsedSec / 3600L
+        val tMins = (afkElapsedSec % 3600L) / 60L
+        val tSecs = afkElapsedSec % 60L
+        val clockStr = String.format("%02d:%02d:%02d", tHrs, tMins, tSecs)
+        val limitMin = state.config.afk.afkTimerMinutes
+
+        Panel(borderColor = if (isOnlineNow) c.online.copy(alpha = 0.6f) else c.hairlineStrong) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "AFK SESSION TIMER",
+                            color = if (isOnlineNow) c.online else c.inkMuted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text(
+                            text = if (isOnlineNow) {
+                                "Online on ${state.activeServer?.name ?: "server"}"
+                            } else {
+                                "Offline — connect to start timer"
+                            },
+                            color = c.inkSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Text(
+                        text = clockStr,
+                        color = if (isOnlineNow) c.online else c.inkPrimary,
+                        fontSize = 24.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Auto-Leave Timer",
+                            color = c.inkSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        val remText = if (limitMin <= 0) {
+                            "Unlimited"
+                        } else if (isOnlineNow) {
+                            val remSec = (limitMin * 60L - afkElapsedSec).coerceAtLeast(0L)
+                            String.format("Leaves in %02d:%02d:%02d", remSec / 3600L, (remSec % 3600L) / 60L, remSec % 60L)
+                        } else {
+                            "Auto-leave after ${limitMin / 60}h"
+                        }
+                        Text(
+                            text = remText,
+                            color = if (limitMin > 0) c.accent else c.inkMuted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0 to "OFF", 60 to "1h", 120 to "2h", 240 to "4h", 360 to "6h", 480 to "8h", 720 to "12h").forEach { (mins, label) ->
+                            val picked = limitMin == mins
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        PocketCraftController.updateAfk { it.copy(afkTimerMinutes = mins) }
+                                    },
+                                color = if (picked) c.accent else c.surface2,
+                                border = BorderStroke(1.dp, if (picked) c.accent else c.hairlineStrong),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (picked) c.accentInk else c.inkSecondary,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Clean 3-Section AFK Sub-Tab Bar
         Row(
             modifier = Modifier

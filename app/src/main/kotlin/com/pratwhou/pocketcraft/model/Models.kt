@@ -37,7 +37,8 @@ data class AfkSettings(
     val discordNotifyTarget: String = "",
     val autoJoinEnabled: Boolean = false,
     val autoJoinCommand: String = "",
-    val autoJoinDelaySec: Int = 3
+    val autoJoinDelaySec: Int = 3,
+    val afkTimerMinutes: Int = 0
 )
 
 @Serializable

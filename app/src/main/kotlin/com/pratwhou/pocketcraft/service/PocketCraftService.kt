@@ -68,6 +68,7 @@ object PocketCraftController {
         val engine: MinecraftClientEngine,
         var connectionState: ConnectionState = ConnectionState.CONNECTING,
         var connectedAtMs: Long? = null,
+        var afkStopJob: Job? = null,
         var lastKickAlertAtMs: Long = 0L,
         var statusMessage: String = "Connecting to ${server.host}:${server.port}...",
         var lastError: String? = null,
@@ -507,6 +508,20 @@ object PocketCraftController {
                                         }
                                     }
                                 }
+                                rec.afkStopJob?.cancel()
+                                val limitMin = afkJoin.afkTimerMinutes
+                                if (limitMin > 0) {
+                                    rec.afkStopJob = authScope.launch {
+                                        kotlinx.coroutines.delay(limitMin * 60_000L)
+                                        val stillLive = synchronized(sessionsLock) {
+                                            sessions[rec.id]?.connectionState == ConnectionState.ONLINE
+                                        }
+                                        if (stillLive) {
+                                            appendLog(LogEntry(level = "AFK", message = "[${rec.server.accountLabel}] AFK timer reached (${limitMin}m) — disconnecting"))
+                                            disconnectSession(rec.id)
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (username != null) {
@@ -515,6 +530,8 @@ object PocketCraftController {
                         }
                         if (state == ConnectionState.DISCONNECTED || state == ConnectionState.RECONNECTING) {
                             rec.connectedAtMs = null
+                            rec.afkStopJob?.cancel()
+                            rec.afkStopJob = null
                         }
                         if (state == ConnectionState.DISCONNECTED) {
                             rec.players = emptyList()
@@ -1153,8 +1170,15 @@ class PocketCraftService : Service() {
             }
             val body = when {
                 liveCount > 1 -> state.sessions.joinToString(" · ") { it.username ?: it.server.accountLabel }.take(80)
-                state.connectionState == ConnectionState.ONLINE ->
-                    "Online · HP ${state.stats.health.toInt()}/20 · Food ${state.stats.food}/20"
+                state.connectionState == ConnectionState.ONLINE -> {
+                    val elapsed = state.connectedAtMs?.let {
+                        val s = ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0L)
+                        val h = s / 3600L
+                        val m = (s % 3600L) / 60L
+                        if (h > 0L) " · ${h}h ${m}m" else " · ${m}m"
+                    }.orEmpty()
+                    "Online$elapsed · HP ${state.stats.health.toInt()}/20 · Food ${state.stats.food}/20"
+                }
                 else -> state.statusMessage
             }
 
