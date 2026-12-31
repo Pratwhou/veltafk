@@ -735,7 +735,7 @@ object PocketCraftController {
                 sessionDurationSec = st.connectedAtMs?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0L) } ?: 65L,
                 autoReconnect = st.config.afk.autoReconnect
             ) ?: false
-            withContext(Dispatchers.Main) {
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
                 if (ok) onResult(true, "Test Kick DM sent to Discord!")
                 else onResult(false, "Could not send DM — check Discord ID or allow server DMs.")
             }

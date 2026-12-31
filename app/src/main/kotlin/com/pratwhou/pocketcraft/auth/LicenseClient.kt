@@ -94,7 +94,7 @@ class LicenseClient(private val context: Context) {
         reason: String,
         sessionDurationSec: Long,
         autoReconnect: Boolean
-    ) {
+    ): Boolean {
         val base = serverUrl.trim().trimEnd('/').ifBlank { DEFAULT_LICENSE_SERVER }
         val payload = buildJsonObject {
             put("key", key.trim().uppercase())
@@ -107,13 +107,13 @@ class LicenseClient(private val context: Context) {
             put("sessionDurationSec", sessionDurationSec)
             put("autoReconnect", autoReconnect)
         }.toString()
-        runCatching {
+        return runCatching {
             val req = Request.Builder()
                 .url("$base/api/event/disconnect")
                 .post(payload.toRequestBody(JSON_MEDIA))
                 .build()
-            http.newCall(req).execute().close()
-        }
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
     }
 
     private fun postLicenseRequest(url: String, payload: String, key: String): LicenseCheckResult {
