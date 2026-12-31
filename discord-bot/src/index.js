@@ -706,7 +706,9 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-// Self-healing Gateway watchdog: if Discord WS stays disconnected/stuck > 90s, exit so Render restarts cleanly
+// Self-healing Gateway watchdog: if Discord WS stays disconnected/stuck > 90s, exit so host restarts cleanly
+const IS_DEPRECATED_RENDER_BOT = process.env.RENDER === 'true' && process.env.ALLOW_RENDER_BOT !== 'true';
+if (!IS_DEPRECATED_RENDER_BOT) {
 setInterval(() => {
   const uptimeMs = Date.now() - BOT_BOOT_MS;
   if (uptimeMs < 45_000) return;
@@ -724,6 +726,7 @@ setInterval(() => {
     process.exit(1);
   }
 }, 15_000);
+}
 
 registerAllInOne(client);
 
@@ -2229,6 +2232,14 @@ if (process.env.PORT) {
         }
       }
 
+      if (IS_DEPRECATED_RENDER_BOT) {
+        return sendJson(res, 200, {
+          ok: true,
+          standby: true,
+          migratedTo: 'http://bot.heavycore.in:40033'
+        });
+      }
+
       const wsReady = client.isReady() && client.ws.status === 0;
       const uptimeSec = Math.floor(process.uptime());
       const httpCode = !wsReady && uptimeSec > 60 ? 503 : 200;
@@ -2247,6 +2258,10 @@ if (process.env.PORT) {
     });
 }
 
-client.login(TOKEN).catch((err) => {
-  console.error('[DiscordManager] Login failed:', err?.message || err);
-});
+if (IS_DEPRECATED_RENDER_BOT) {
+  console.log('[DiscordManager] Render instance is in passive standby (bot migrated to HeavyCore) — skipping Discord login to prevent dual replies.');
+} else {
+  client.login(TOKEN).catch((err) => {
+    console.error('[DiscordManager] Login failed:', err?.message || err);
+  });
+}
