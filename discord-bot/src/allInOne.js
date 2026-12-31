@@ -659,8 +659,8 @@ export const allInOneCommands = [
     ),
 
   new SlashCommandBuilder()
-    .setName('serverinfo')
-    .setDescription('View live Discord server stats, boost tier & VeltLauncher bot uptime')
+    .setName('botstats')
+    .setDescription('View live VeltLauncher bot uptime, ping & server stats')
 ].map((c) => c.toJSON());
 
 const activeDuels = new Map(); // duelId -> { p1, p2, amount, accepted, picks: {} }
@@ -1498,7 +1498,7 @@ export async function handleAllInOneButton(interaction) {
 
 const MEMBER_COMMANDS_ONLY_IN_COMMANDS_CH = new Set([
   'daily', 'balance', 'rich', 'coinflip', 'shop', 'buy',
-  'duel', 'work', 'pay', 'rob', 'nether', 'serverinfo',
+  'duel', 'work', 'pay', 'rob', 'nether', 'botstats',
   'rank', 'leaderboard', 'mc-status', 'mc-skin', 'invites',
   'giveaway-list', 'whois', 'remind', 'suggest', 'poll', 'afk'
 ]);
@@ -2396,7 +2396,7 @@ export async function handleAllInOneCommand(interaction, client) {
     return true;
   }
 
-  if (commandName === 'serverinfo') {
+  if (commandName === 'botstats') {
     const upSec = Math.floor(process.uptime());
     const upStr = `${Math.floor(upSec / 3600)}h ${Math.floor((upSec % 3600) / 60)}m`;
     await interaction.reply({
