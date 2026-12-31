@@ -1,0 +1,417 @@
+import { ChannelType, EmbedBuilder, PermissionFlagsBits } from 'discord.js';
+import { callLlmWithFallback } from './llmClient.js';
+
+const OWNER_ID = (process.env.OWNER_ID || '1506397142170861581').trim();
+
+function parseDurationMs(raw) {
+  if (raw === 0 || raw === '0' || /^off|none|unmute$/i.test(String(raw || '').trim())) return 0;
+  const m = String(raw || '').trim().match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|day|days)?$/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const u = (m[2] || 'm').toLowerCase();
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (u.startsWith('s')) return Math.round(n * 1000);
+  if (u.startsWith('m')) return Math.round(n * 60_000);
+  if (u.startsWith('h')) return Math.round(n * 3600_000);
+  if (u.startsWith('d')) return Math.round(n * 86_400_000);
+  return Math.round(n * 60_000);
+}
+
+function parseColor(raw) {
+  if (!raw) return undefined;
+  const hex = String(raw).trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(hex)) return parseInt(hex, 16);
+  const named = {
+    red: 0xe53935, green: 0x47b840, blue: 0x3b82f6, cyan: 0x06b6d4,
+    gold: 0xe8b339, yellow: 0xfacc15, purple: 0xa855f7, pink: 0xec4899,
+    orange: 0xf97316, white: 0xffffff, black: 0x111827, gray: 0x6b7280
+  };
+  return named[hex.toLowerCase()];
+}
+
+async function resolveMember(guild, query) {
+  const clean = String(query || '').trim().replace(/^<@!?(\d+)>$/, '$1').replace(/^@/, '');
+  if (!clean) return null;
+  if (/^\d{17,20}$/.test(clean)) {
+    return await guild.members.fetch(clean).catch(() => null);
+  }
+  const fetched = await guild.members.fetch({ query: clean, limit: 10 }).catch(() => null);
+  const lower = clean.toLowerCase();
+  if (fetched && fetched.size > 0) {
+    return (
+      fetched.find((m) => m.user.username.toLowerCase() === lower || m.displayName.toLowerCase() === lower) ||
+      fetched.first()
+    );
+  }
+  const all = await guild.members.fetch().catch(() => guild.members.cache);
+  return (
+    all.find(
+      (m) =>
+        m.user.username.toLowerCase() === lower ||
+        m.displayName.toLowerCase() === lower ||
+        m.user.username.toLowerCase().includes(lower) ||
+        m.displayName.toLowerCase().includes(lower)
+    ) || null
+  );
+}
+
+async function resolveRole(guild, query) {
+  const clean = String(query || '').trim().replace(/^<@&(\d+)>$/, '$1').replace(/^@/, '');
+  if (!clean) return null;
+  const roles = await guild.roles.fetch();
+  if (/^\d{17,20}$/.test(clean)) return roles.get(clean) || null;
+  const lower = clean.toLowerCase();
+  return (
+    roles.find((r) => r.name.toLowerCase() === lower) ||
+    roles.find((r) => r.name.toLowerCase().includes(lower)) ||
+    null
+  );
+}
+
+async function resolveChannel(guild, query, fallbackChannel = null) {
+  if (!query) return fallbackChannel;
+  const clean = String(query).trim().replace(/^<#(\d+)>$/, '$1').replace(/^#/, '');
+  const channels = await guild.channels.fetch();
+  if (/^\d{17,20}$/.test(clean)) return channels.get(clean) || null;
+  const lower = clean.toLowerCase();
+  return (
+    channels.find((c) => c && c.name.toLowerCase() === lower) ||
+    channels.find((c) => c && c.name.toLowerCase().includes(lower)) ||
+    null
+  );
+}
+
+function buildRolePermissions(preset) {
+  const p = String(preset || '').toLowerCase();
+  if (p === 'admin' || p === 'administrator') return [PermissionFlagsBits.Administrator];
+  if (p === 'mod' || p === 'moderator') {
+    return [
+      PermissionFlagsBits.KickMembers,
+      PermissionFlagsBits.BanMembers,
+      PermissionFlagsBits.ModerateMembers,
+      PermissionFlagsBits.ManageMessages,
+      PermissionFlagsBits.ManageNicknames,
+      PermissionFlagsBits.ViewChannel,
+      PermissionFlagsBits.SendMessages
+    ];
+  }
+  return undefined;
+}
+
+const TOOL_SPECS = `
+You are VeltLauncher's unrestricted Owner Server Admin Agent for Discord.
+Only the server owner can talk to you here. Execute ANY server change the owner requests immediately and accurately.
+
+To call a tool, respond ONLY with a JSON block in this exact format:
+\`\`\`json
+{"tool":"<tool_name>","args":{...}}
+\`\`\`
+When finished (no more tools needed), respond in concise plain text confirming what you did.
+
+Available tools:
+1. discord_server_overview({}) -> Lists channels, categories, roles & member count.
+2. discord_find_member({"query":"name or id or mention"}) -> Finds member(s) in the server.
+3. discord_dm_user({"target":"username, mention, or id","message":"text","title":"optional embed title"}) -> DMs a user.
+4. discord_send_message({"channel":"name, id, or omit for current","message":"text","title":"optional embed title"}) -> Sends a message or embed to a channel.
+5. discord_purge_messages({"channel":"optional","count":10}) -> Bulk deletes 1-100 recent messages in a channel.
+6. discord_timeout_member({"target":"user","duration":"10m, 1h, 1d, or 0 to unmute","reason":"optional"}) -> Mutes/timeouts or unmutes a member.
+7. discord_kick_member({"target":"user","reason":"optional"}) -> Kicks a member.
+8. discord_ban_member({"target":"user or id","unban":false,"reason":"optional"}) -> Bans or unbans a user.
+9. discord_set_nickname({"target":"user","nickname":"new nick or empty to reset"}) -> Changes a member's nickname.
+10. discord_create_role({"name":"Role Name","color":"#ff0000 or red","hoist":true,"mentionable":true,"permissions":"none|mod|admin"}) -> Creates a role.
+11. discord_edit_role({"role":"name or id","name":"optional","color":"optional","hoist":true,"mentionable":true,"permissions":"optional"}) -> Edits an existing role.
+12. discord_delete_role({"role":"name or id"}) -> Deletes a role.
+13. discord_assign_role({"target":"user","role":"role name or id","action":"add|remove"}) -> Gives or removes a role from a member.
+14. discord_create_channel({"name":"channel-name","type":"text|voice|category","category":"optional category name","topic":"optional","readOnly":false}) -> Creates a channel.
+15. discord_edit_channel({"channel":"name or id or omit for current","name":"optional","topic":"optional","slowmode":0,"locked":true}) -> Edits channel name, topic, slowmode, or locks/unlocks @everyone SendMessages.
+16. discord_delete_channel({"channel":"name or id"}) -> Deletes a channel.
+17. discord_move_channel({"channel":"name or id","category":"category name or id"}) -> Moves a channel under a category.
+18. discord_server_edit({"name":"optional new server name"}) -> Edits server settings.
+`;
+
+async function runTool(tool, args, message) {
+  const guild = message.guild;
+  const a = args || {};
+
+  switch (tool) {
+    case 'discord_server_overview': {
+      const channels = await guild.channels.fetch();
+      const roles = await guild.roles.fetch();
+      return {
+        ok: true,
+        server: guild.name,
+        memberCount: guild.memberCount,
+        channels: [...channels.values()]
+          .filter(Boolean)
+          .slice(0, 60)
+          .map((c) => ({ id: c.id, name: c.name, type: ChannelType[c.type], parent: c.parent?.name || null })),
+        roles: [...roles.values()]
+          .filter((r) => r.id !== guild.id)
+          .sort((x, y) => y.position - x.position)
+          .slice(0, 40)
+          .map((r) => ({ id: r.id, name: r.name, color: r.hexColor }))
+      };
+    }
+
+    case 'discord_find_member': {
+      const m = await resolveMember(guild, a.query);
+      if (!m) return { ok: false, error: `Member not found: ${a.query}` };
+      return {
+        ok: true,
+        id: m.id,
+        username: m.user.username,
+        displayName: m.displayName,
+        roles: m.roles.cache.filter((r) => r.id !== guild.id).map((r) => r.name)
+      };
+    }
+
+    case 'discord_dm_user': {
+      const m = await resolveMember(guild, a.target);
+      let user = m?.user || null;
+      if (!user && /^\d{17,20}$/.test(String(a.target || '').trim())) {
+        user = await message.client.users.fetch(String(a.target).trim()).catch(() => null);
+      }
+      if (!user) return { ok: false, error: `User not found: ${a.target}` };
+      const payload = a.title
+        ? { embeds: [new EmbedBuilder().setColor(0x47b840).setTitle(String(a.title).slice(0, 256)).setDescription(String(a.message || '').slice(0, 4000))] }
+        : { content: String(a.message || '').slice(0, 2000) };
+      const dm = await user.send(payload);
+      return { ok: true, user: user.username, dmId: dm.id };
+    }
+
+    case 'discord_send_message': {
+      const ch = await resolveChannel(guild, a.channel, message.channel);
+      if (!ch || !ch.isTextBased()) return { ok: false, error: `Text channel not found: ${a.channel}` };
+      const payload = a.title
+        ? { embeds: [new EmbedBuilder().setColor(0x47b840).setTitle(String(a.title).slice(0, 256)).setDescription(String(a.message || '').slice(0, 4000))] }
+        : { content: String(a.message || '').slice(0, 2000) };
+      const sent = await ch.send(payload);
+      return { ok: true, channel: ch.name, messageId: sent.id };
+    }
+
+    case 'discord_purge_messages': {
+      const ch = await resolveChannel(guild, a.channel, message.channel);
+      if (!ch || !ch.isTextBased()) return { ok: false, error: 'Text channel not found' };
+      const count = Math.max(1, Math.min(100, Number(a.count) || 10));
+      const deleted = await ch.bulkDelete(count, true);
+      return { ok: true, channel: ch.name, deleted: deleted.size };
+    }
+
+    case 'discord_timeout_member': {
+      const m = await resolveMember(guild, a.target);
+      if (!m) return { ok: false, error: `Member not found: ${a.target}` };
+      const ms = parseDurationMs(a.duration ?? '10m');
+      if (ms === null) return { ok: false, error: `Invalid duration: ${a.duration}` };
+      if (ms === 0) {
+        await m.timeout(null, a.reason || 'Unmuted by Owner');
+        return { ok: true, user: m.user.username, action: 'unmuted' };
+      }
+      const capped = Math.min(ms, 28 * 86_400_000);
+      await m.timeout(capped, a.reason || 'Muted by Owner');
+      return { ok: true, user: m.user.username, action: 'muted', durationMs: capped };
+    }
+
+    case 'discord_kick_member': {
+      const m = await resolveMember(guild, a.target);
+      if (!m) return { ok: false, error: `Member not found: ${a.target}` };
+      await m.kick(a.reason || 'Kicked by Owner');
+      return { ok: true, user: m.user.username, action: 'kicked' };
+    }
+
+    case 'discord_ban_member': {
+      if (a.unban) {
+        const uid = String(a.target || '').replace(/[^0-9]/g, '');
+        if (!uid) return { ok: false, error: 'Provide a user ID to unban.' };
+        await guild.members.unban(uid, a.reason || 'Unbanned by Owner');
+        return { ok: true, userId: uid, action: 'unbanned' };
+      }
+      const m = await resolveMember(guild, a.target);
+      const uid = m?.id || String(a.target || '').replace(/[^0-9]/g, '');
+      if (!uid) return { ok: false, error: `User not found: ${a.target}` };
+      await guild.members.ban(uid, { reason: a.reason || 'Banned by Owner' });
+      return { ok: true, userId: uid, action: 'banned' };
+    }
+
+    case 'discord_set_nickname': {
+      const m = await resolveMember(guild, a.target);
+      if (!m) return { ok: false, error: `Member not found: ${a.target}` };
+      const nick = a.nickname ? String(a.nickname).slice(0, 32) : null;
+      await m.setNickname(nick, 'Updated by Owner');
+      return { ok: true, user: m.user.username, nickname: nick || '(reset)' };
+    }
+
+    case 'discord_create_role': {
+      const name = String(a.name || '').trim().slice(0, 100);
+      if (!name) return { ok: false, error: 'Role name is required.' };
+      const role = await guild.roles.create({
+        name,
+        color: parseColor(a.color),
+        hoist: Boolean(a.hoist),
+        mentionable: Boolean(a.mentionable),
+        permissions: buildRolePermissions(a.permissions),
+        reason: 'Created by Owner via Bot'
+      });
+      return { ok: true, id: role.id, name: role.name, color: role.hexColor };
+    }
+
+    case 'discord_edit_role': {
+      const role = await resolveRole(guild, a.role);
+      if (!role) return { ok: false, error: `Role not found: ${a.role}` };
+      const patch = {};
+      if (a.name) patch.name = String(a.name).slice(0, 100);
+      if (a.color) patch.color = parseColor(a.color);
+      if (typeof a.hoist === 'boolean') patch.hoist = a.hoist;
+      if (typeof a.mentionable === 'boolean') patch.mentionable = a.mentionable;
+      const perms = buildRolePermissions(a.permissions);
+      if (perms) patch.permissions = perms;
+      const updated = await role.edit(patch, 'Edited by Owner via Bot');
+      return { ok: true, id: updated.id, name: updated.name, color: updated.hexColor };
+    }
+
+    case 'discord_delete_role': {
+      const role = await resolveRole(guild, a.role);
+      if (!role) return { ok: false, error: `Role not found: ${a.role}` };
+      const name = role.name;
+      await role.delete('Deleted by Owner via Bot');
+      return { ok: true, deleted: name };
+    }
+
+    case 'discord_assign_role': {
+      const m = await resolveMember(guild, a.target);
+      if (!m) return { ok: false, error: `Member not found: ${a.target}` };
+      const role = await resolveRole(guild, a.role);
+      if (!role) return { ok: false, error: `Role not found: ${a.role}` };
+      const remove = String(a.action || 'add').toLowerCase() === 'remove';
+      if (remove) await m.roles.remove(role, 'Removed by Owner via Bot');
+      else await m.roles.add(role, 'Assigned by Owner via Bot');
+      return { ok: true, user: m.user.username, role: role.name, action: remove ? 'removed' : 'added' };
+    }
+
+    case 'discord_create_channel': {
+      const name = String(a.name || '').trim().slice(0, 100);
+      if (!name) return { ok: false, error: 'Channel name is required.' };
+      const typeMap = {
+        voice: ChannelType.GuildVoice,
+        category: ChannelType.GuildCategory,
+        text: ChannelType.GuildText
+      };
+      const chType = typeMap[String(a.type || 'text').toLowerCase()] ?? ChannelType.GuildText;
+      const parent = a.category ? await resolveChannel(guild, a.category, null) : null;
+      const overwrites = a.readOnly
+        ? [{ id: guild.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages] }]
+        : undefined;
+      const created = await guild.channels.create({
+        name,
+        type: chType,
+        parent: parent?.type === ChannelType.GuildCategory ? parent.id : undefined,
+        topic: a.topic ? String(a.topic).slice(0, 1024) : undefined,
+        permissionOverwrites: overwrites
+      });
+      return { ok: true, id: created.id, name: created.name, type: ChannelType[created.type] };
+    }
+
+    case 'discord_edit_channel': {
+      const ch = await resolveChannel(guild, a.channel, message.channel);
+      if (!ch) return { ok: false, error: `Channel not found: ${a.channel}` };
+      const patch = {};
+      if (a.name) patch.name = String(a.name).slice(0, 100);
+      if (typeof a.topic === 'string') patch.topic = a.topic.slice(0, 1024);
+      if (typeof a.slowmode === 'number') patch.rateLimitPerUser = Math.max(0, Math.min(21600, Math.floor(a.slowmode)));
+      if (Object.keys(patch).length > 0) await ch.edit(patch);
+      if (typeof a.locked === 'boolean') {
+        await ch.permissionOverwrites.edit(guild.id, { SendMessages: a.locked ? false : null });
+      }
+      return { ok: true, id: ch.id, name: ch.name, locked: a.locked };
+    }
+
+    case 'discord_delete_channel': {
+      const ch = await resolveChannel(guild, a.channel, null);
+      if (!ch) return { ok: false, error: `Channel not found: ${a.channel}` };
+      const name = ch.name;
+      await ch.delete('Deleted by Owner via Bot');
+      return { ok: true, deleted: name };
+    }
+
+    case 'discord_move_channel': {
+      const ch = await resolveChannel(guild, a.channel, message.channel);
+      const cat = await resolveChannel(guild, a.category, null);
+      if (!ch || !cat || cat.type !== ChannelType.GuildCategory) {
+        return { ok: false, error: 'Provide valid channel and category.' };
+      }
+      await ch.setParent(cat.id);
+      return { ok: true, channel: ch.name, category: cat.name };
+    }
+
+    case 'discord_server_edit': {
+      if (a.name) await guild.setName(String(a.name).slice(0, 100));
+      return { ok: true, server: guild.name };
+    }
+
+    default:
+      return { ok: false, error: `Unknown tool: ${tool}` };
+  }
+}
+
+function extractToolCall(text) {
+  const clean = String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = clean.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : clean;
+  if (!candidate.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(candidate);
+    if (parsed && typeof parsed.tool === 'string') return parsed;
+  } catch {}
+  return null;
+}
+
+export async function handleOwnerServerCommandMessage(message) {
+  if (!message.guild || message.author.bot) return false;
+  if (!OWNER_ID || message.author.id !== OWNER_ID) return false;
+
+  const botId = message.client.user?.id;
+  const raw = String(message.content || '').trim();
+  const mentionedBot = botId && (raw.startsWith(`<@${botId}>`) || raw.startsWith(`<@!${botId}>`));
+  const prefixed = /^(?:bot|velt)[,:\s]+/i.test(raw);
+  if (!mentionedBot && !prefixed) return false;
+
+  const instruction = raw
+    .replace(new RegExp(`^<@!?${botId}>\\s*`), '')
+    .replace(/^(?:bot|velt)[,:\s]+/i, '')
+    .trim();
+  if (!instruction) return false;
+
+  await message.channel.sendTyping().catch(() => {});
+
+  const messages = [
+    {
+      role: 'system',
+      content: `${TOOL_SPECS}\nCurrent server: "${message.guild.name}" (ID: ${message.guild.id}). Current channel: #${message.channel.name} (ID: ${message.channel.id}).`
+    },
+    { role: 'user', content: instruction }
+  ];
+
+  let finalReply = '';
+  for (let step = 0; step < 8; step++) {
+    const res = await callLlmWithFallback({ messages, maxTokens: 900, temperature: 0.15 });
+    const text = String(res?.text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const call = extractToolCall(text);
+    if (!call) {
+      finalReply = text || 'Done.';
+      break;
+    }
+    let result;
+    try {
+      result = await runTool(call.tool, call.args, message);
+    } catch (err) {
+      result = { ok: false, error: err?.message || String(err) };
+    }
+    messages.push({ role: 'assistant', content: text });
+    messages.push({
+      role: 'user',
+      content: `Tool \`${call.tool}\` result:\n\`\`\`json\n${JSON.stringify(result).slice(0, 4000)}\n\`\`\`\nCall another tool if more steps remain, otherwise reply concisely to the owner.`
+    });
+  }
+
+  await message.reply({ content: (finalReply || 'Done.').slice(0, 1950) }).catch(() => {});
+  return true;
+}

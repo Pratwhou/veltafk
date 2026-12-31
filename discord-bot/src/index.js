@@ -17,6 +17,7 @@ import {
   initGithubOwner
 } from './githubOwner.js';
 import { callLlmWithFallback } from './llmClient.js';
+import { handleOwnerServerCommandMessage } from './ownerServerAgent.js';
 import { shouldPurgeSupportQa } from './supportQaPurge.js';
 import {
   ActionRowBuilder,
@@ -1845,6 +1846,7 @@ client.on('messageCreate', async (message) => {
   }
 
   if (await handleGithubChannelMessage(message, { licenseApi })) return;
+  if (await handleOwnerServerCommandMessage(message)) return;
 
   if (!/support-questions/i.test(chName)) return;
   lastSupportQaActivityAt = Date.now();
