@@ -989,9 +989,25 @@ export function registerAllInOne(client) {
     );
   });
 
-  // AutoMod + AFK + Sticky Messages on messageCreate
+  // AutoMod + AFK + Sticky Messages + #commands restriction on messageCreate
   client.on('messageCreate', async (message) => {
     if (message.author.bot || !message.guild) return;
+
+    const isStaffMember =
+      message.member?.permissions?.has(PermissionFlagsBits.ManageGuild) ||
+      message.member?.permissions?.has(PermissionFlagsBits.Administrator) ||
+      (process.env.OWNER_ID && message.author.id === process.env.OWNER_ID);
+    const isCommandsCh =
+      message.channel.id === '1588251291929280672' ||
+      (typeof message.channel.name === 'string' && message.channel.name.toLowerCase().includes('command'));
+    if (isCommandsCh && !isStaffMember) {
+      await message.delete().catch(() => {});
+      const warn = await message.channel
+        .send({ content: `💻 ${message.author}, only slash commands (\`/\`) are allowed in this channel!` })
+        .catch(() => null);
+      if (warn) setTimeout(() => warn.delete().catch(() => {}), 4000);
+      return;
+    }
 
     // 0. Anti-Spam Honeypot / Trap Channel (Soft-Ban: ban + purge 1h messages + unban)
     const chName = (message.channel?.name || '').toLowerCase();
@@ -1132,17 +1148,21 @@ export function registerAllInOne(client) {
         if (newLvl > oldLvl && db.xpConfig?.announceLevelUp !== false) {
           const targetCh =
             (db.xpConfig?.levelUpChannelId && message.guild.channels.cache.get(db.xpConfig.levelUpChannelId)) ||
-            message.guild.channels.cache.find((c) => c.isTextBased() && typeof c.name === 'string' && c.name.toLowerCase().includes('command')) ||
-            message.channel;
-          targetCh
-            .send({
-              embeds: [
-                new EmbedBuilder()
-                  .setColor(0x47b840)
-                  .setDescription(`🎉 ${message.author} leveled up to **Level ${newLvl}**! (\`${rec.xp} XP\`)`)
-              ]
-            })
-            .catch(() => {});
+            message.guild.channels.cache.get('1588251291929280672') ||
+            message.guild.channels.cache.find((c) => c.isTextBased() && typeof c.name === 'string' && c.name.toLowerCase().includes('command'));
+          if (targetCh) {
+            targetCh
+              .send({
+                content: `🎉 ${message.author}`,
+                allowedMentions: { users: [message.author.id] },
+                embeds: [
+                  new EmbedBuilder()
+                    .setColor(0x47b840)
+                    .setDescription(`🎉 ${message.author} leveled up to **Level ${newLvl}**! (\`${rec.xp} XP\`)`)
+                ]
+              })
+              .catch(() => {});
+          }
         }
       }
     }
@@ -1301,8 +1321,31 @@ export async function handleAllInOneButton(interaction) {
   return false;
 }
 
+const MEMBER_COMMANDS_ONLY_IN_COMMANDS_CH = new Set([
+  'daily', 'balance', 'rich', 'coinflip', 'shop', 'buy',
+  'rank', 'leaderboard', 'mc-status', 'mc-skin', 'invites',
+  'giveaway-list', 'whois', 'remind', 'suggest', 'poll', 'afk'
+]);
+
 export async function handleAllInOneCommand(interaction, client) {
   const { commandName, guild } = interaction;
+
+  if (guild && MEMBER_COMMANDS_ONLY_IN_COMMANDS_CH.has(commandName)) {
+    const isStaff =
+      interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
+      interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
+      (process.env.OWNER_ID && interaction.user.id === process.env.OWNER_ID);
+    const commandsCh =
+      guild.channels.cache.get('1588251291929280672') ||
+      guild.channels.cache.find((c) => c.isTextBased() && typeof c.name === 'string' && c.name.toLowerCase().includes('command'));
+    if (!isStaff && commandsCh && interaction.channelId !== commandsCh.id) {
+      await interaction.reply({
+        content: `💻 Please use bot commands in ${commandsCh}!`,
+        ephemeral: true
+      });
+      return true;
+    }
+  }
 
   if (commandName === 'warn') {
     const user = interaction.options.getUser('member', true);
