@@ -84,6 +84,38 @@ class LicenseClient(private val context: Context) {
         return postLicenseRequest("$base/api/heartbeat", payload, key.trim().uppercase())
     }
 
+    fun reportKickEvent(
+        serverUrl: String,
+        key: String,
+        discordTarget: String,
+        mcUsername: String?,
+        serverHost: String,
+        edition: String,
+        reason: String,
+        sessionDurationSec: Long,
+        autoReconnect: Boolean
+    ) {
+        val base = serverUrl.trim().trimEnd('/').ifBlank { DEFAULT_LICENSE_SERVER }
+        val payload = buildJsonObject {
+            put("key", key.trim().uppercase())
+            put("deviceId", getDeviceId())
+            if (discordTarget.isNotBlank()) put("discordTarget", discordTarget.trim())
+            if (!mcUsername.isNullOrBlank()) put("mcUsername", mcUsername)
+            put("serverHost", serverHost)
+            put("edition", edition)
+            put("reason", reason.take(600))
+            put("sessionDurationSec", sessionDurationSec)
+            put("autoReconnect", autoReconnect)
+        }.toString()
+        runCatching {
+            val req = Request.Builder()
+                .url("$base/api/event/disconnect")
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().close()
+        }
+    }
+
     private fun postLicenseRequest(url: String, payload: String, key: String): LicenseCheckResult {
         return try {
             val req = Request.Builder()

@@ -1348,7 +1348,24 @@ socket.on('status', (status) => {
     renderMinimap();
   }
   renderStatus();
+  updateSessionTimerUi();
 });
+
+function updateSessionTimerUi() {
+  const el = document.getElementById('stat-time');
+  if (!el) return;
+  const ts = state.status?.state === 'online' ? state.status?.connectedAt : null;
+  if (!ts) {
+    el.textContent = '00:00';
+    return;
+  }
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  el.textContent = hrs > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : `${String(mins).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+setInterval(updateSessionTimerUi, 1000);
 
 socket.on('msaCode', (data) => {
   openMsaModal(data);

@@ -67,6 +67,8 @@ object PocketCraftController {
         val server: ServerEntry,
         val engine: MinecraftClientEngine,
         var connectionState: ConnectionState = ConnectionState.CONNECTING,
+        var connectedAtMs: Long? = null,
+        var lastKickAlertAtMs: Long = 0L,
         var statusMessage: String = "Connecting to ${server.host}:${server.port}...",
         var lastError: String? = null,
         var username: String? = null,
@@ -157,6 +159,7 @@ object PocketCraftController {
                 health = rec.stats.health,
                 food = rec.stats.food,
                 pingMs = rec.stats.pingMs,
+                connectedAtMs = rec.connectedAtMs,
                 selected = rec.id == selected?.id
             )
         }
@@ -173,6 +176,7 @@ object PocketCraftController {
                     activeSessionId = selected.id,
                     sessions = summaries,
                     connectionState = selected.connectionState,
+                    connectedAtMs = selected.connectedAtMs,
                     statusMessage = selected.statusMessage,
                     lastError = selected.lastError,
                     activeServer = selected.server,
@@ -201,6 +205,7 @@ object PocketCraftController {
                     activeSessionId = null,
                     sessions = emptyList(),
                     connectionState = if (standaloneAuthJob?.isActive == true) cur.connectionState else ConnectionState.DISCONNECTED,
+                    connectedAtMs = null,
                     statusMessage = if (standaloneAuthJob?.isActive == true) cur.statusMessage else "Idle — pick a server to connect",
                     activeServer = null,
                     msaPrompt = cur.msaPrompt.takeIf { standaloneAuthJob?.isActive == true },
@@ -473,16 +478,28 @@ object PocketCraftController {
             callbacks = object : EngineCallbacks {
                 override fun onStateChanged(state: ConnectionState, message: String, username: String?) {
                     synchronized(sessionsLock) {
+                        val prevConnectedAt = rec.connectedAtMs
                         val isFailure = state == ConnectionState.DISCONNECTED &&
                             message != "Disconnected" &&
-                            message != "Disconnected by user"
+                            message != "Disconnected by user" &&
+                            !message.startsWith("Restarting")
+                        val isUnexpectedDrop = prevConnectedAt != null &&
+                            (isFailure || state == ConnectionState.RECONNECTING)
                         rec.connectionState = state
                         rec.statusMessage = message
                         if (isFailure) rec.lastError = message
-                        else if (state == ConnectionState.ONLINE) rec.lastError = null
+                        else if (state == ConnectionState.ONLINE) {
+                            rec.lastError = null
+                            if (rec.connectedAtMs == null) {
+                                rec.connectedAtMs = System.currentTimeMillis()
+                            }
+                        }
                         if (username != null) {
                             rec.username = username
                             upsertSavedAccount(rec.server.accountLabel, rec.server.edition, username)
+                        }
+                        if (state == ConnectionState.DISCONNECTED || state == ConnectionState.RECONNECTING) {
+                            rec.connectedAtMs = null
                         }
                         if (state == ConnectionState.DISCONNECTED) {
                             rec.players = emptyList()
@@ -490,6 +507,35 @@ object PocketCraftController {
                             rec.openContainer = null
                             rec.serverForm = null
                             rec.pendingTpa = null
+                        }
+                        if (isUnexpectedDrop) {
+                            val nowMs = System.currentTimeMillis()
+                            val afkNow = _uiState.value.config.afk
+                            if (afkNow.discordKickDm && nowMs - rec.lastKickAlertAtMs >= 15_000L) {
+                                rec.lastKickAlertAtMs = nowMs
+                                val durSec = ((nowMs - prevConnectedAt) / 1000L).coerceAtLeast(0L)
+                                val licNow = _uiState.value.license
+                                val keyStr = if (BuildConfig.OWNER_EDITION) "OWNER-EDITION" else licNow.key
+                                val mcName = rec.username ?: rec.server.accountLabel
+                                val hostStr = "${rec.server.host}:${rec.server.port}"
+                                val edName = if (rec.server.edition == ServerEdition.BEDROCK) "Bedrock" else "Java"
+                                val willReconnect = state == ConnectionState.RECONNECTING || afkNow.autoReconnect
+                                if (keyStr.isNotBlank()) {
+                                    authScope.launch {
+                                        licenseClient?.reportKickEvent(
+                                            serverUrl = licNow.serverUrl,
+                                            key = keyStr,
+                                            discordTarget = afkNow.discordNotifyTarget,
+                                            mcUsername = mcName,
+                                            serverHost = hostStr,
+                                            edition = edName,
+                                            reason = message,
+                                            sessionDurationSec = durSec,
+                                            autoReconnect = willReconnect
+                                        )
+                                    }
+                                }
+                            }
                         }
                         publishStateLocked(ctx)
                     }

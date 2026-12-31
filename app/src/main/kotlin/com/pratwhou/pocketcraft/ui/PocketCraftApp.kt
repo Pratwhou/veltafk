@@ -404,7 +404,23 @@ private fun TopBar(
             }
         }
 
-        // Row 2: Crisp horizontal Edition pill + Status + PLR + LOG (never wraps in portrait!)
+        // Row 2: Crisp horizontal Edition pill + Live Session Timer + Status + PLR + LOG (never wraps in portrait!)
+        val connectedAt = state.connectedAtMs
+        var elapsedSec by remember(connectedAt) {
+            mutableStateOf(
+                if (connectedAt != null) ((System.currentTimeMillis() - connectedAt) / 1000L).coerceAtLeast(0L) else 0L
+            )
+        }
+        LaunchedEffect(connectedAt, state.connectionState) {
+            if (connectedAt != null && state.connectionState == ConnectionState.ONLINE) {
+                while (true) {
+                    elapsedSec = ((System.currentTimeMillis() - connectedAt) / 1000L).coerceAtLeast(0L)
+                    kotlinx.coroutines.delay(1000L)
+                }
+            } else {
+                elapsedSec = 0L
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -414,6 +430,28 @@ private fun TopBar(
         ) {
             state.activeServer?.let { srv ->
                 EditionTag(srv.edition)
+            }
+            if (connectedAt != null && state.connectionState == ConnectionState.ONLINE) {
+                val hrs = elapsedSec / 3600L
+                val mins = (elapsedSec % 3600L) / 60L
+                val secs = elapsedSec % 60L
+                val timerText = if (hrs > 0L) String.format("%dh %02dm", hrs, mins) else String.format("%02d:%02d", mins, secs)
+                Surface(
+                    color = c.onlineBg,
+                    border = BorderStroke(1.dp, c.online.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(2.dp)
+                ) {
+                    Text(
+                        text = timerText,
+                        color = c.online,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                    )
+                }
             }
             Text(
                 text = state.statusMessage,
@@ -2435,6 +2473,9 @@ private fun AfkTab(state: PocketCraftUiState) {
     var keywordsText by remember(state.config.afk.keywords) {
         mutableStateOf(state.config.afk.keywords.joinToString(", "))
     }
+    var discordTargetText by remember(state.config.afk.discordNotifyTarget) {
+        mutableStateOf(state.config.afk.discordNotifyTarget)
+    }
     var loopCmd by remember { mutableStateOf("") }
     var loopAmount by remember { mutableStateOf("60") }
     var loopUnit by remember { mutableStateOf("sec") }
@@ -2669,6 +2710,37 @@ private fun AfkTab(state: PocketCraftUiState) {
                     checked = state.config.afk.logInteractions,
                     onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(logInteractions = v) } }
                 )
+
+                HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                AfkToggleRow(
+                    title = "Discord Kick DM Alert",
+                    subtitle = "DM you on Discord with time online & reason if kicked from a server",
+                    checked = state.config.afk.discordKickDm,
+                    onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(discordKickDm = v) } }
+                )
+
+                if (state.config.afk.discordKickDm) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FlatInput(
+                            modifier = Modifier.weight(1f),
+                            value = discordTargetText,
+                            onValueChange = { discordTargetText = it },
+                            label = "Discord User ID or Username (optional)",
+                            placeholder = "Auto from license key"
+                        )
+                        Button(
+                            onClick = {
+                                PocketCraftController.updateAfk { it.copy(discordNotifyTarget = discordTargetText.trim()) }
+                                Toast.makeText(context, "Saved Discord alert target", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                            shape = RoundedCornerShape(2.dp)
+                        ) {
+                            Text("Save", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
 
                 HorizontalDivider(thickness = 1.dp, color = c.hairline)
 

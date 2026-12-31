@@ -2959,10 +2959,18 @@ class BedrockClientEngine(
     private fun cleanupNetty(reason: String = "Closed") {
         val old = session
         session = null
-        runCatching { old?.disconnect(reason) }
         val group = eventLoopGroup
         eventLoopGroup = null
-        runCatching { group?.shutdownGracefully(300L, 1500L, TimeUnit.MILLISECONDS) }
+        val channel = runCatching { old?.peer?.channel }.getOrNull()
+        // Send RakNet DISCONNECTION_NOTIFICATION so the server removes the player immediately,
+        // then wait for the channel to fully close BEFORE killing the event loop (otherwise the
+        // notification never flushes and the player lingers on the server until timeout).
+        runCatching { old?.disconnect(reason) }
+        Thread {
+            runCatching { channel?.closeFuture()?.await(2_500L) }
+            runCatching { Thread.sleep(200L) }
+            runCatching { group?.shutdownGracefully(500L, 3_000L, TimeUnit.MILLISECONDS) }
+        }.apply { isDaemon = true; name = "bedrock-disconnect" }.start()
     }
 
     private fun parseEcPublicKey(b64: String): PublicKey {

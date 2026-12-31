@@ -154,7 +154,9 @@ const DEFAULT_CONFIG = {
     lowHpDisconnect: false,
     lowHpThreshold: 6,
     keywordAlert: false,
-    keywords: ['admin', 'mod', 'whisper']
+    keywords: ['admin', 'mod', 'whisper'],
+    discordKickDm: true,
+    discordNotifyTarget: ''
   }
 };
 
@@ -482,7 +484,42 @@ function startSession(rawServerConfig) {
   });
 
   adapter.on('status', (status) => {
-    rec.status = status;
+    const prevConnectedAt = rec.connectedAt || null;
+    const msgStr = String(status.message || '');
+    const isManual = /disconnected by user|restarting|manual|stopped/i.test(msgStr);
+    if (status.state === 'online') {
+      if (!rec.connectedAt) rec.connectedAt = Date.now();
+    } else if (status.state === 'disconnected' || status.state === 'reconnecting') {
+      if (prevConnectedAt && !isManual && appConfig.afk?.discordKickDm !== false) {
+        const nowMs = Date.now();
+        if (!rec.lastKickAlertAt || nowMs - rec.lastKickAlertAt >= 15_000) {
+          rec.lastKickAlertAt = nowMs;
+          const durSec = Math.max(0, Math.floor((nowMs - prevConnectedAt) / 1000));
+          const keyStr = OWNER_EDITION ? 'OWNER-EDITION' : (licenseState.key || '');
+          if (keyStr) {
+            fetch(`${LICENSE_SERVER_URL}/api/event/disconnect`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                key: keyStr,
+                deviceId: PC_DEVICE_ID,
+                discordTarget: appConfig.afk?.discordNotifyTarget || '',
+                mcUsername: status.username || rec.status?.username || serverCfg.accountLabel,
+                serverHost: `${serverCfg.host}:${serverCfg.port}`,
+                edition: serverCfg.edition === 'bedrock' ? 'Bedrock' : 'Java',
+                reason: msgStr || 'Disconnected by server',
+                sessionDurationSec: durSec,
+                autoReconnect: status.state === 'reconnecting' || Boolean(appConfig.afk?.autoReconnect)
+              }),
+              signal: AbortSignal.timeout(10000)
+            }).catch(() => {});
+          }
+        }
+      }
+      rec.connectedAt = null;
+    }
+    const enrichedStatus = { ...status, connectedAt: rec.connectedAt || null };
+    rec.status = enrichedStatus;
     if (status.username) {
       upsertAccountRecord({ label: serverCfg.accountLabel, edition: serverCfg.edition, username: status.username });
     }
@@ -491,7 +528,7 @@ function startSession(rawServerConfig) {
       if (activeSessionId === sessionKey) io.emit('msaClear');
     }
     if (activeSessionId === sessionKey) {
-      io.emit('status', status);
+      io.emit('status', enrichedStatus);
     }
     broadcastSessions();
   });

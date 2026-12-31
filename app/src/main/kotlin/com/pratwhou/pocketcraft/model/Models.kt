@@ -32,7 +32,9 @@ data class AfkSettings(
     val keywords: List<String> = listOf("admin", "mod", "whisper"),
     val logNearbyPlayers: Boolean = true,
     val nearbyLogRadius: Int = 12,
-    val logInteractions: Boolean = true
+    val logInteractions: Boolean = true,
+    val discordKickDm: Boolean = true,
+    val discordNotifyTarget: String = ""
 )
 
 @Serializable
@@ -230,6 +232,7 @@ data class SessionSummary(
     val health: Float = 20f,
     val food: Int = 20,
     val pingMs: Int? = null,
+    val connectedAtMs: Long? = null,
     val selected: Boolean = false
 )
 
@@ -240,6 +243,7 @@ data class PocketCraftUiState(
     val activeSessionId: String? = null,
     val sessions: List<SessionSummary> = emptyList(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val connectedAtMs: Long? = null,
     val statusMessage: String = "Idle — pick a server to connect",
     val lastError: String? = null,
     val activeServer: ServerEntry? = null,
