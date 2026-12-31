@@ -59,7 +59,10 @@ function loadData() {
           ...(parsed.xpConfig || {})
         },
         polls: parsed.polls || {},
-        reminders: Array.isArray(parsed.reminders) ? parsed.reminders : []
+        reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
+        economy: parsed.economy || {},
+        mcWatches: parsed.mcWatches || {},
+        suggestions: parsed.suggestions || {}
       };
     }
   } catch {}
@@ -82,7 +85,10 @@ function loadData() {
     xp: {},
     xpConfig: { enabled: true, announceLevelUp: true },
     polls: {},
-    reminders: []
+    reminders: [],
+    economy: {},
+    mcWatches: {},
+    suggestions: {}
   };
 }
 
@@ -526,8 +532,143 @@ export const allInOneCommands = [
     .setName('remind')
     .setDescription('Set a persistent reminder (survives bot restarts)')
     .addStringOption((o) => o.setName('duration').setDescription('e.g. 10m, 2h, 1d').setRequired(true))
-    .addStringOption((o) => o.setName('message').setDescription('What to remind you about').setRequired(true))
+    .addStringOption((o) => o.setName('message').setDescription('What to remind you about').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('mc-status')
+    .setDescription('Live ping any Minecraft Java or Bedrock server (players, version, MOTD)')
+    .addStringOption((o) => o.setName('ip').setDescription('Server IP / host (e.g. donutsmp.net)').setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('edition')
+        .setDescription('Java or Bedrock (default: java)')
+        .addChoices({ name: 'Java Edition', value: 'java' }, { name: 'Bedrock Edition', value: 'bedrock' })
+    ),
+
+  new SlashCommandBuilder()
+    .setName('mc-watch')
+    .setDescription('Auto-alert this channel whenever a Minecraft server goes OFFLINE or comes back ONLINE')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption((o) => o.setName('ip').setDescription('Server IP / host to monitor').setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('edition')
+        .setDescription('Java or Bedrock (default: java)')
+        .addChoices({ name: 'Java Edition', value: 'java' }, { name: 'Bedrock Edition', value: 'bedrock' })
+    )
+    .addChannelOption((o) => o.setName('channel').setDescription('Alert channel (defaults to current)')),
+
+  new SlashCommandBuilder()
+    .setName('mc-unwatch')
+    .setDescription('Stop monitoring a Minecraft server')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption((o) => o.setName('ip').setDescription('Server IP / host to remove').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('mc-skin')
+    .setDescription('View any Minecraft player\'s 3D skin, head render & UUID')
+    .addStringOption((o) => o.setName('username').setDescription('Minecraft Java username').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('daily')
+    .setDescription('Claim your daily VeltCoins reward (streak multiplier!)'),
+
+  new SlashCommandBuilder()
+    .setName('balance')
+    .setDescription('Check your (or a member\'s) VeltCoins balance & daily streak')
+    .addUserOption((o) => o.setName('member').setDescription('Member to inspect')),
+
+  new SlashCommandBuilder()
+    .setName('rich')
+    .setDescription('View the Top 10 richest VeltCoins holders in the server'),
+
+  new SlashCommandBuilder()
+    .setName('coinflip')
+    .setDescription('Bet VeltCoins on a 50/50 coinflip')
+    .addIntegerOption((o) => o.setName('amount').setDescription('VeltCoins to bet (min 10)').setMinValue(10).setMaxValue(50000).setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('side')
+        .setDescription('Heads or Tails')
+        .addChoices({ name: 'Heads', value: 'heads' }, { name: 'Tails', value: 'tails' })
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('shop')
+    .setDescription('Browse the VeltCoins Reward Shop'),
+
+  new SlashCommandBuilder()
+    .setName('buy')
+    .setDescription('Redeem a reward from the VeltCoins Shop')
+    .addStringOption((o) =>
+      o
+        .setName('item')
+        .setDescription('Reward to buy')
+        .addChoices(
+          { name: 'VIP Supporter Badge (500 VC)', value: 'vip_badge' },
+          { name: 'Giveaway +1 Bonus Entry (750 VC)', value: 'bonus_gw' },
+          { name: 'Custom Color Role Request (1500 VC)', value: 'custom_role' },
+          { name: '24-Hour VeltLauncher Trial Key (3000 VC)', value: 'trial_key' }
+        )
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('suggest')
+    .setDescription('Post a community suggestion with live upvote/downvote & staff approve buttons')
+    .addStringOption((o) => o.setName('idea').setDescription('Your feature or server idea').setRequired(true))
 ].map((c) => c.toJSON());
+
+const SHOP_ITEMS = {
+  vip_badge: { name: '⭐ VIP Supporter Badge', price: 500, desc: 'Exclusive VIP shoutout & supporter inventory badge.' },
+  bonus_gw: { name: '🎟️ Giveaway +1 Bonus Entry', price: 750, desc: 'Bonus entry voucher for the next VeltLauncher giveaway.' },
+  custom_role: { name: '🎨 Custom Color Role Request', price: 1500, desc: 'Request a custom colored role from staff.' },
+  trial_key: { name: '🔑 24-Hour VeltLauncher Pro Key', price: 3000, desc: 'Redeem for a 24h VeltLauncher Pro license key (staff notified automatically).' }
+};
+
+function getEco(userId, tag) {
+  if (!db.economy) db.economy = {};
+  if (!db.economy[userId]) db.economy[userId] = { coins: 0, streak: 0, lastDaily: 0, items: [], tag: tag || userId };
+  if (tag) db.economy[userId].tag = tag;
+  return db.economy[userId];
+}
+
+async function queryMcServer(ip, edition = 'java') {
+  const ed = edition === 'bedrock' ? 'bedrock' : 'java';
+  const res = await fetch(`https://api.mcstatus.io/v2/status/${ed}/${encodeURIComponent(ip)}`, {
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!res.ok) throw new Error(`mcstatus HTTP ${res.status}`);
+  return await res.json();
+}
+
+function buildSuggestionEmbed(s) {
+  const up = Array.isArray(s.upvotes) ? s.upvotes.length : 0;
+  const down = Array.isArray(s.downvotes) ? s.downvotes.length : 0;
+  const statusColor = s.status === 'approved' ? 0x47b840 : s.status === 'denied' ? 0xe53935 : 0x5865f2;
+  const statusBadge = s.status === 'approved' ? '✅ APPROVED' : s.status === 'denied' ? '❌ DENIED' : '💡 OPEN FOR VOTES';
+  return new EmbedBuilder()
+    .setColor(statusColor)
+    .setTitle(`💡 Suggestion #${s.id} · ${statusBadge}`)
+    .setDescription(s.idea)
+    .addFields(
+      { name: 'Suggested By', value: `<@${s.authorId}>`, inline: true },
+      { name: 'Votes', value: `👍 **${up}** · 👎 **${down}** (Net ${up - down >= 0 ? `+${up - down}` : up - down})`, inline: true }
+    )
+    .setTimestamp(s.createdAt || Date.now());
+}
+
+function buildSuggestionRow(s) {
+  const up = Array.isArray(s.upvotes) ? s.upvotes.length : 0;
+  const down = Array.isArray(s.downvotes) ? s.downvotes.length : 0;
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`sug_up_${s.id}`).setLabel(`👍 ${up}`).setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`sug_down_${s.id}`).setLabel(`👎 ${down}`).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`sug_approve_${s.id}`).setLabel('Approve').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`sug_deny_${s.id}`).setLabel('Deny').setStyle(ButtonStyle.Danger)
+  );
+}
 
 const xpCooldowns = new Map();
 function levelFromXp(xp) {
@@ -791,6 +932,41 @@ export function registerAllInOne(client) {
     }
   }, 15_000);
 
+  // Live Minecraft Server Watchdog (checks every 3m and alerts on UP/DOWN transitions)
+  setInterval(async () => {
+    const entries = Object.entries(db.mcWatches || {});
+    if (entries.length === 0) return;
+    for (const [key, w] of entries) {
+      try {
+        const data = await queryMcServer(w.ip, w.edition);
+        const nowOnline = Boolean(data?.online);
+        if (w.lastOnline !== null && w.lastOnline !== undefined && w.lastOnline !== nowOnline) {
+          const ch = await client.channels.fetch(w.channelId).catch(() => null);
+          if (ch && ch.isTextBased()) {
+            const players = data?.players ? `${data.players.online ?? 0}/${data.players.max ?? '?'}` : '0';
+            await ch.send({
+              embeds: [
+                new EmbedBuilder()
+                  .setColor(nowOnline ? 0x47b840 : 0xe53935)
+                  .setTitle(nowOnline ? `🟢 Minecraft Server Back ONLINE: ${w.ip}` : `🔴 Minecraft Server Went OFFLINE: ${w.ip}`)
+                  .setDescription(
+                    nowOnline
+                      ? `**${w.ip}** (${w.edition.toUpperCase()}) is back online with **${players}** players!`
+                      : `**${w.ip}** (${w.edition.toUpperCase()}) stopped responding (crash or restart).`
+                  )
+                  .setTimestamp()
+              ]
+            }).catch(() => {});
+          }
+        }
+        if (w.lastOnline !== nowOnline) {
+          db.mcWatches[key].lastOnline = nowOnline;
+          saveData();
+        }
+      } catch {}
+    }
+  }, 3 * 60 * 1000);
+
   // Dyno / Sapphire Message Audit Logs
   client.on('messageDelete', (message) => {
     if (!message.guild || message.author?.bot || !message.content) return;
@@ -975,6 +1151,43 @@ export function registerAllInOne(client) {
 
 export async function handleAllInOneButton(interaction) {
   const { customId, guild, user } = interaction;
+
+  // Interactive Suggestion Buttons (upvote / downvote / staff approve & deny)
+  if (customId.startsWith('sug_')) {
+    const parts = customId.split('_'); // sug_<action>_<id>
+    const action = parts[1];
+    const sid = parts[2];
+    const s = db.suggestions?.[sid];
+    if (!s) {
+      await interaction.reply({ content: 'This suggestion is no longer tracked.', ephemeral: true });
+      return true;
+    }
+    s.upvotes = Array.isArray(s.upvotes) ? s.upvotes : [];
+    s.downvotes = Array.isArray(s.downvotes) ? s.downvotes : [];
+    if (action === 'up' || action === 'down') {
+      if (action === 'up') {
+        s.downvotes = s.downvotes.filter((id) => id !== user.id);
+        s.upvotes = s.upvotes.includes(user.id) ? s.upvotes.filter((id) => id !== user.id) : [...s.upvotes, user.id];
+      } else {
+        s.upvotes = s.upvotes.filter((id) => id !== user.id);
+        s.downvotes = s.downvotes.includes(user.id) ? s.downvotes.filter((id) => id !== user.id) : [...s.downvotes, user.id];
+      }
+      saveData();
+      await interaction.update({ embeds: [buildSuggestionEmbed(s)], components: [buildSuggestionRow(s)] });
+      return true;
+    }
+    if (action === 'approve' || action === 'deny') {
+      const isStaff = interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || user.id === process.env.OWNER_ID;
+      if (!isStaff) {
+        await interaction.reply({ content: 'Only server staff can approve or deny suggestions.', ephemeral: true });
+        return true;
+      }
+      s.status = action === 'approve' ? 'approved' : 'denied';
+      saveData();
+      await interaction.update({ embeds: [buildSuggestionEmbed(s)], components: [buildSuggestionRow(s)] });
+      return true;
+    }
+  }
 
   // Interactive Poll Vote Button
   if (customId.startsWith('pollvote_')) {
@@ -1529,6 +1742,257 @@ export async function handleAllInOneCommand(interaction, client) {
     db.reminders.push({ id: Date.now().toString(36), userId: interaction.user.id, channelId: interaction.channel.id, message: msg, dueAt });
     saveData();
     await interaction.reply({ content: `⏰ Got it! I'll remind you <t:${Math.floor(dueAt / 1000)}:R>: **${msg}**`, ephemeral: true });
+    return true;
+  }
+
+  if (commandName === 'mc-status') {
+    const ip = interaction.options.getString('ip', true).trim();
+    const edition = interaction.options.getString('edition') || 'java';
+    await interaction.deferReply();
+    try {
+      const data = await queryMcServer(ip, edition);
+      const online = Boolean(data?.online);
+      const motd = data?.motd?.clean ? String(data.motd.clean).slice(0, 300) : 'No MOTD';
+      const version = data?.version?.name_clean || data?.version?.name || 'Unknown';
+      const players = data?.players ? `${data.players.online ?? 0} / ${data.players.max ?? '?'}` : '0 / 0';
+      const embed = new EmbedBuilder()
+        .setColor(online ? 0x47b840 : 0xe53935)
+        .setTitle(`${online ? '🟢' : '🔴'} ${ip} (${edition.toUpperCase()})`)
+        .setDescription(online ? `\`\`\`\n${motd}\n\`\`\`` : 'Server appears offline or unreachable.')
+        .addFields(
+          { name: 'Status', value: online ? 'Online' : 'Offline', inline: true },
+          { name: 'Players', value: players, inline: true },
+          { name: 'Version', value: String(version).slice(0, 60), inline: true }
+        )
+        .setTimestamp();
+      if (data?.icon) embed.setThumbnail(`https://api.mcstatus.io/v2/icon/${encodeURIComponent(ip)}`);
+      await interaction.editReply({ embeds: [embed] });
+    } catch (err) {
+      await interaction.editReply({ content: `❌ Could not ping \`${ip}\`: ${err.message}` });
+    }
+    return true;
+  }
+
+  if (commandName === 'mc-watch') {
+    const ip = interaction.options.getString('ip', true).trim().toLowerCase();
+    const edition = interaction.options.getString('edition') || 'java';
+    const ch = interaction.options.getChannel('channel') || interaction.channel;
+    await interaction.deferReply({ ephemeral: true });
+    let lastOnline = null;
+    try {
+      const data = await queryMcServer(ip, edition);
+      lastOnline = Boolean(data?.online);
+    } catch {}
+    if (!db.mcWatches) db.mcWatches = {};
+    db.mcWatches[`${edition}:${ip}`] = { ip, edition, channelId: ch.id, lastOnline };
+    saveData();
+    await interaction.editReply({
+      content: `📡 Now watching **${ip}** (${edition.toUpperCase()}) every 3m — alerts will post in ${ch}. Current status: **${lastOnline === true ? '🟢 Online' : lastOnline === false ? '🔴 Offline' : 'Unknown'}**.`
+    });
+    return true;
+  }
+
+  if (commandName === 'mc-unwatch') {
+    const ip = interaction.options.getString('ip', true).trim().toLowerCase();
+    const removed = [];
+    for (const k of Object.keys(db.mcWatches || {})) {
+      if (db.mcWatches[k].ip === ip) {
+        delete db.mcWatches[k];
+        removed.push(k);
+      }
+    }
+    saveData();
+    await interaction.reply({
+      content: removed.length ? `✅ Stopped watching **${ip}**.` : `No active watchdog found for \`${ip}\`.`,
+      ephemeral: true
+    });
+    return true;
+  }
+
+  if (commandName === 'mc-skin') {
+    const username = interaction.options.getString('username', true).trim().replace(/[^A-Za-z0-9_]/g, '').slice(0, 20);
+    if (!username) {
+      await interaction.reply({ content: 'Please enter a valid Minecraft username.', ephemeral: true });
+      return true;
+    }
+    await interaction.deferReply();
+    let uuid = 'Not found (cracked / Bedrock)';
+    try {
+      const r = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(username)}`, {
+        signal: AbortSignal.timeout(6000)
+      });
+      if (r.ok) {
+        const j = await r.json();
+        if (j?.id) uuid = j.id;
+      }
+    } catch {}
+    const embed = new EmbedBuilder()
+      .setColor(0x47b840)
+      .setTitle(`🧱 Minecraft Skin — ${username}`)
+      .setDescription(`**UUID:** \`${uuid}\`\n[Download Raw Skin](https://mc-heads.net/download/${encodeURIComponent(username)})`)
+      .setThumbnail(`https://mc-heads.net/avatar/${encodeURIComponent(username)}/128`)
+      .setImage(`https://mc-heads.net/body/${encodeURIComponent(username)}/220`)
+      .setFooter({ text: 'VeltLauncher Skin Lookup' });
+    await interaction.editReply({ embeds: [embed] });
+    return true;
+  }
+
+  if (commandName === 'daily') {
+    const eco = getEco(interaction.user.id, interaction.user.username);
+    const now = Date.now();
+    const diff = now - (eco.lastDaily || 0);
+    if (diff < 24 * 3600_000) {
+      const nextUnix = Math.floor(((eco.lastDaily || 0) + 24 * 3600_000) / 1000);
+      await interaction.reply({ content: `⏳ You already claimed your daily! Come back <t:${nextUnix}:R>.`, ephemeral: true });
+      return true;
+    }
+    eco.streak = diff <= 48 * 3600_000 ? (eco.streak || 0) + 1 : 1;
+    const reward = 150 + Math.min(eco.streak, 20) * 25;
+    eco.coins += reward;
+    eco.lastDaily = now;
+    saveData();
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xe8b339)
+          .setTitle('🪙 Daily VeltCoins Claimed!')
+          .setDescription(`You earned **+${reward} VC** *(🔥 ${eco.streak}-day streak bonus)*!\nNew Balance: **${eco.coins.toLocaleString()} VC**`)
+          .setFooter({ text: 'Spend VeltCoins in /shop or wager in /coinflip' })
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'balance') {
+    const target = interaction.options.getUser('member') || interaction.user;
+    const eco = getEco(target.id, target.username);
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xe8b339)
+          .setTitle(`🪙 ${target.username}'s Wallet`)
+          .addFields(
+            { name: 'Balance', value: `**${eco.coins.toLocaleString()} VC**`, inline: true },
+            { name: 'Daily Streak', value: `🔥 **${eco.streak || 0} days**`, inline: true },
+            { name: 'Perks Owned', value: eco.items?.length ? eco.items.join(', ') : 'None yet (`/shop`)', inline: false }
+          )
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'rich') {
+    const entries = Object.entries(db.economy || {})
+      .sort((a, b) => (b[1].coins || 0) - (a[1].coins || 0))
+      .slice(0, 10);
+    const lines = entries.length
+      ? entries.map(([uid, e], idx) => `**#${idx + 1}** <@${uid}> — **${(e.coins || 0).toLocaleString()} VC** (🔥 ${e.streak || 0}d)`)
+      : ['No one has claimed `/daily` yet!'];
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xe8b339)
+          .setTitle('🏆 Richest VeltCoins Holders')
+          .setDescription(lines.join('\n'))
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'coinflip') {
+    const amount = interaction.options.getInteger('amount', true);
+    const side = interaction.options.getString('side', true);
+    const eco = getEco(interaction.user.id, interaction.user.username);
+    if (eco.coins < amount) {
+      await interaction.reply({ content: `❌ You only have **${eco.coins.toLocaleString()} VC**. Claim \`/daily\` first!`, ephemeral: true });
+      return true;
+    }
+    const result = Math.random() < 0.5 ? 'heads' : 'tails';
+    const won = result === side;
+    eco.coins += won ? amount : -amount;
+    saveData();
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(won ? 0x47b840 : 0xe53935)
+          .setTitle(`🪙 Coinflip — Landed on ${result.toUpperCase()}!`)
+          .setDescription(
+            won
+              ? `🎉 You called **${side}** and won **+${amount.toLocaleString()} VC**!\nNew Balance: **${eco.coins.toLocaleString()} VC**`
+              : `💀 You called **${side}** and lost **-${amount.toLocaleString()} VC**.\nNew Balance: **${eco.coins.toLocaleString()} VC**`
+          )
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'shop') {
+    const lines = Object.entries(SHOP_ITEMS).map(
+      ([id, it]) => `**${it.name}** — \`${it.price.toLocaleString()} VC\`\n↳ ${it.desc} *(\`/buy item:${id}\`)*`
+    );
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x55aaff)
+          .setTitle('🛒 VeltCoins Reward Shop')
+          .setDescription(lines.join('\n\n'))
+          .setFooter({ text: 'Earn VeltCoins with /daily and /coinflip!' })
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'buy') {
+    const itemId = interaction.options.getString('item', true);
+    const item = SHOP_ITEMS[itemId];
+    if (!item) {
+      await interaction.reply({ content: 'Unknown shop item.', ephemeral: true });
+      return true;
+    }
+    const eco = getEco(interaction.user.id, interaction.user.username);
+    if (eco.coins < item.price) {
+      await interaction.reply({
+        content: `❌ **${item.name}** costs **${item.price.toLocaleString()} VC**, and you have **${eco.coins.toLocaleString()} VC**.`,
+        ephemeral: true
+      });
+      return true;
+    }
+    eco.coins -= item.price;
+    eco.items = [...(eco.items || []), item.name];
+    saveData();
+    sendModLog(
+      interaction.guild,
+      '🛒 VeltCoins Shop Redemption',
+      `${interaction.user} (\`${interaction.user.id}\`) redeemed **${item.name}** for \`${item.price} VC\`!`,
+      0xe8b339
+    );
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x47b840)
+          .setTitle('✅ Reward Redeemed!')
+          .setDescription(`You bought **${item.name}** for **${item.price.toLocaleString()} VC**!\nRemaining Balance: **${eco.coins.toLocaleString()} VC**\nStaff have been notified automatically.`)
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'suggest') {
+    const idea = interaction.options.getString('idea', true).trim().slice(0, 1500);
+    if (!db.suggestions) db.suggestions = {};
+    const sid = String(Object.keys(db.suggestions).length + 1);
+    const suggestion = {
+      id: sid,
+      idea,
+      authorId: interaction.user.id,
+      upvotes: [interaction.user.id],
+      downvotes: [],
+      status: 'open',
+      createdAt: Date.now()
+    };
+    db.suggestions[sid] = suggestion;
+    saveData();
+    await interaction.reply({ embeds: [buildSuggestionEmbed(suggestion)], components: [buildSuggestionRow(suggestion)] });
     return true;
   }
 
