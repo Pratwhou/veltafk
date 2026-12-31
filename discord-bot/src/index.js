@@ -2055,6 +2055,69 @@ if (process.env.PORT) {
         });
       }
 
+      if (req.method === 'POST' && reqPath === '/internal/notify-kick') {
+        const secret = String(req.headers['x-admin-secret'] || '').trim();
+        if (secret !== LICENSE_ADMIN_SECRET) {
+          return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+        if (!client.isReady()) {
+          return sendJson(res, 503, { ok: false, error: 'Discord bot is not ready yet.' });
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+
+        const discordTarget = String(body.discordTarget || '').trim();
+        if (!discordTarget) {
+          return sendJson(res, 400, { ok: false, error: 'Missing discordTarget.' });
+        }
+
+        let target;
+        try {
+          target = await resolveDiscordBuyer(discordTarget);
+        } catch (err) {
+          return sendJson(res, 404, { ok: false, error: err.message });
+        }
+
+        const { user, guild } = target;
+        const mcUsername = String(body.mcUsername || 'Unknown').trim();
+        const serverHost = String(body.serverHost || 'Unknown server').trim();
+        const edition = String(body.edition || 'Java').trim();
+        const reason = String(body.reason || 'Disconnected by server').trim().slice(0, 600);
+        const durSec = Math.max(0, Math.floor(Number(body.sessionDurationSec) || 0));
+        const hrs = Math.floor(durSec / 3600);
+        const mins = Math.floor((durSec % 3600) / 60);
+        const secs = durSec % 60;
+        const durLabel = hrs > 0 ? `${hrs}h ${mins}m ${secs}s` : mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+        const reconnecting = Boolean(body.autoReconnect);
+
+        const embed = new EmbedBuilder()
+          .setColor(0xe53935)
+          .setTitle('⚠️ Account Kicked / Disconnected from Server')
+          .setDescription(
+            [
+              `• **Account:** \`${mcUsername}\` (${edition})`,
+              `• **Minecraft Server:** \`${serverHost}\``,
+              `• **Time Online:** \`${durLabel}\``,
+              `• **Reason:** ${reason}`,
+              `• **Status:** ${reconnecting ? '🔄 Auto-Reconnect enabled' : '⏹️ Disconnected'}`,
+              `• **Discord Server:** ${guild?.name || 'VeltLauncher'}`
+            ].join('\n')
+          )
+          .setFooter({ text: 'VeltLauncher Live Kick Alert' })
+          .setTimestamp();
+
+        try {
+          const dm = await user.send({ embeds: [embed] });
+          return sendJson(res, 200, { ok: true, dmMessageId: dm.id, userId: user.id, guildName: guild?.name || null });
+        } catch (err) {
+          return sendJson(res, 422, { ok: false, error: err?.message || 'Failed to DM user' });
+        }
+      }
+
       const wsReady = client.isReady() && client.ws.status === 0;
       const uptimeSec = Math.floor(process.uptime());
       const httpCode = !wsReady && uptimeSec > 60 ? 503 : 200;

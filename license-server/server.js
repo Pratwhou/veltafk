@@ -12,7 +12,7 @@ const DB_FILE = path.join(DATA_DIR, 'licenses.json');
 const DEFAULT_MAX_DEVICES = 2;
 const ACTIVE_WINDOW_MS = 120_000;
 const MAX_AUDIT_ENTRIES = 100;
-const BOT_INTERNAL_URL = (process.env.BOT_KEEPALIVE_URL || 'https://veltclient-bot.onrender.com').trim().replace(/\/$/, '');
+const BOT_INTERNAL_URL = (process.env.BOT_KEEPALIVE_URL || 'http://bot.heavycore.in:40033').trim().replace(/\/$/, '');
 
 async function deliverKeyViaDiscordBot(payload) {
   if (!BOT_INTERNAL_URL) {
@@ -333,6 +333,43 @@ app.post('/api/heartbeat', (req, res) => {
     maxDevices,
     activeDeviceCount: Object.keys(activeMap).length
   });
+});
+
+app.post('/api/event/disconnect', async (req, res) => {
+  const rawKey = String(req.body?.key || '').trim().toUpperCase();
+  const isOwner = rawKey === 'OWNER-EDITION';
+  const rec = !isOwner && rawKey ? db.keys.find((k) => k.key === rawKey) : null;
+  if (!isOwner && (!rec || rec.revoked || isKeyExpired(rec))) {
+    return res.status(403).json({ ok: false, error: 'Valid license required for kick alerts.' });
+  }
+  const explicitTarget = String(req.body?.discordTarget || '').trim().slice(0, 80);
+  const discordTarget = explicitTarget || rec?.discordUserId || rec?.discordTarget || rec?.note || (isOwner ? (process.env.OWNER_ID || '1506397142170861581') : '');
+  if (!discordTarget) {
+    return res.status(400).json({ ok: false, error: 'No Discord user ID or username linked to this key.' });
+  }
+  try {
+    const botRes = await fetch(`${BOT_INTERNAL_URL}/internal/notify-kick`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Secret': ADMIN_SECRET
+      },
+      body: JSON.stringify({
+        discordTarget,
+        mcUsername: String(req.body?.mcUsername || rec?.mcUsername || 'Unknown').slice(0, 64),
+        serverHost: String(req.body?.serverHost || rec?.serverHost || 'Unknown').slice(0, 120),
+        edition: String(req.body?.edition || 'Java').slice(0, 32),
+        reason: String(req.body?.reason || 'Disconnected by server').slice(0, 600),
+        sessionDurationSec: Math.max(0, Math.floor(Number(req.body?.sessionDurationSec) || 0)),
+        autoReconnect: Boolean(req.body?.autoReconnect)
+      }),
+      signal: AbortSignal.timeout(12000)
+    });
+    const data = await botRes.json().catch(() => ({}));
+    return res.status(botRes.ok ? 200 : 502).json({ ok: Boolean(botRes.ok && data.ok), ...data });
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: err?.message || 'Bot unreachable' });
+  }
 });
 
 // ---------- ADMIN CONSOLE API ----------
