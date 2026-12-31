@@ -617,8 +617,63 @@ export const allInOneCommands = [
   new SlashCommandBuilder()
     .setName('suggest')
     .setDescription('Post a community suggestion with live upvote/downvote & staff approve buttons')
-    .addStringOption((o) => o.setName('idea').setDescription('Your feature or server idea').setRequired(true))
+    .addStringOption((o) => o.setName('idea').setDescription('Your feature or server idea').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('duel')
+    .setDescription('Challenge a member to a live Sword-Shield-Bow PvP Duel for VeltCoins!')
+    .addUserOption((o) => o.setName('opponent').setDescription('Player to challenge').setRequired(true))
+    .addIntegerOption((o) => o.setName('amount').setDescription('VeltCoins wager (min 10)').setMinValue(10).setMaxValue(50000).setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('work')
+    .setDescription('Work a Minecraft job every hour to earn VeltCoins'),
+
+  new SlashCommandBuilder()
+    .setName('pay')
+    .setDescription('Send VeltCoins to another member')
+    .addUserOption((o) => o.setName('member').setDescription('Recipient').setRequired(true))
+    .addIntegerOption((o) => o.setName('amount').setDescription('Amount to send').setMinValue(1).setMaxValue(100000).setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('rob')
+    .setDescription('Risky heist: try to steal VeltCoins from another member (2h cooldown)')
+    .addUserOption((o) => o.setName('member').setDescription('Target member').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('drop')
+    .setDescription('Drop a fast-click VeltCoins Loot Crate in this channel (first to click wins!)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addIntegerOption((o) => o.setName('amount').setDescription('VeltCoins jackpot').setMinValue(25).setMaxValue(100000).setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('nether')
+    .setDescription('Convert Minecraft Overworld ↔ Nether portal coordinates instantly')
+    .addIntegerOption((o) => o.setName('x').setDescription('X coordinate').setRequired(true))
+    .addIntegerOption((o) => o.setName('z').setDescription('Z coordinate').setRequired(true))
+    .addStringOption((o) =>
+      o
+        .setName('from')
+        .setDescription('Source dimension (default: overworld)')
+        .addChoices({ name: 'Overworld → Nether (÷ 8)', value: 'overworld' }, { name: 'Nether → Overworld (× 8)', value: 'nether' })
+    ),
+
+  new SlashCommandBuilder()
+    .setName('serverinfo')
+    .setDescription('View live Discord server stats, boost tier & VeltLauncher bot uptime')
 ].map((c) => c.toJSON());
+
+const activeDuels = new Map(); // duelId -> { p1, p2, amount, accepted, picks: {} }
+const activeDrops = new Map(); // dropId -> { amount, claimedBy }
+const WORK_JOBS = [
+  'Mined 32 Diamonds in the Deep Dark',
+  'Sold 4 Shulkers of Slimeballs on /ah',
+  'Built a 100k/hr Guardian Farm',
+  'Traded 64 Emeralds with a Librarian Villager',
+  'Defeated the Ender Dragon solo',
+  'AFKed a Netherite Beacon grind overnight',
+  'Cleared an Ancient City without waking the Warden'
+];
 
 const SHOP_ITEMS = {
   vip_badge: { name: '⭐ VIP Supporter Badge', price: 500, desc: 'Exclusive VIP shoutout & supporter inventory badge.' },
@@ -1172,6 +1227,126 @@ export function registerAllInOne(client) {
 export async function handleAllInOneButton(interaction) {
   const { customId, guild, user } = interaction;
 
+  // Loot Crate Fast-Click Claim Button
+  if (customId.startsWith('drop_claim_')) {
+    const dropId = customId.replace('drop_claim_', '');
+    const drop = activeDrops.get(dropId);
+    if (!drop || drop.claimedBy) {
+      await interaction.reply({ content: '💨 Too slow! This loot crate was already claimed.', ephemeral: true });
+      return true;
+    }
+    drop.claimedBy = user.id;
+    const eco = getEco(user.id, user.username);
+    eco.coins += drop.amount;
+    saveData();
+    await interaction.update({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x47b840)
+          .setTitle('🎁 Loot Crate Claimed!')
+          .setDescription(`⚡ ${user} grabbed the crate first and won **+${drop.amount.toLocaleString()} VC**!\nNew Balance: **${eco.coins.toLocaleString()} VC**`)
+      ],
+      components: []
+    });
+    return true;
+  }
+
+  // PvP Duel Buttons (accept / decline / pick sword, shield, bow)
+  if (customId.startsWith('duel_')) {
+    const parts = customId.split('_'); // duel_<action>_<id>
+    const action = parts[1];
+    const duelId = parts[2];
+    const duel = activeDuels.get(duelId);
+    if (!duel) {
+      await interaction.reply({ content: 'This duel has expired.', ephemeral: true });
+      return true;
+    }
+    if (action === 'decline') {
+      if (user.id !== duel.p2 && user.id !== duel.p1) {
+        await interaction.reply({ content: 'Only duel participants can decline.', ephemeral: true });
+        return true;
+      }
+      activeDuels.delete(duelId);
+      await interaction.update({
+        embeds: [new EmbedBuilder().setColor(0x777e8c).setTitle('🏳️ Duel Cancelled').setDescription(`<@${user.id}> cancelled the **${duel.amount.toLocaleString()} VC** duel.`)],
+        components: []
+      });
+      return true;
+    }
+    if (action === 'accept') {
+      if (user.id !== duel.p2) {
+        await interaction.reply({ content: 'Only the challenged player can accept!', ephemeral: true });
+        return true;
+      }
+      const eco1 = getEco(duel.p1);
+      const eco2 = getEco(duel.p2, user.username);
+      if (eco1.coins < duel.amount || eco2.coins < duel.amount) {
+        activeDuels.delete(duelId);
+        await interaction.update({
+          embeds: [new EmbedBuilder().setColor(0xe53935).setTitle('❌ Duel Cancelled').setDescription('One of the players no longer has enough VeltCoins.')],
+          components: []
+        });
+        return true;
+      }
+      duel.accepted = true;
+      const pickRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`duel_sword_${duelId}`).setLabel('🗡️ Sword').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`duel_shield_${duelId}`).setLabel('🛡️ Shield').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`duel_bow_${duelId}`).setLabel('🏹 Bow').setStyle(ButtonStyle.Success)
+      );
+      await interaction.update({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0xe8b339)
+            .setTitle(`⚔️ PvP Duel Live — ${duel.amount.toLocaleString()} VC Wager!`)
+            .setDescription(`<@${duel.p1}> vs <@${duel.p2}>\n\n**Both players: pick your move secretly!**\n🗡️ Sword beats 🏹 Bow · 🏹 Bow beats 🛡️ Shield · 🛡️ Shield beats 🗡️ Sword`)
+        ],
+        components: [pickRow]
+      });
+      return true;
+    }
+    if (['sword', 'shield', 'bow'].includes(action)) {
+      if (user.id !== duel.p1 && user.id !== duel.p2) {
+        await interaction.reply({ content: 'You are not in this duel!', ephemeral: true });
+        return true;
+      }
+      duel.picks[user.id] = action;
+      if (!duel.picks[duel.p1] || !duel.picks[duel.p2]) {
+        await interaction.reply({ content: `✅ Locked in **${action.toUpperCase()}**! Waiting for opponent...`, ephemeral: true });
+        return true;
+      }
+      activeDuels.delete(duelId);
+      const m1 = duel.picks[duel.p1];
+      const m2 = duel.picks[duel.p2];
+      const emoji = { sword: '🗡️', shield: '🛡️', bow: '🏹' };
+      const beats = { sword: 'bow', bow: 'shield', shield: 'sword' };
+      const eco1 = getEco(duel.p1);
+      const eco2 = getEco(duel.p2);
+      let resultDesc;
+      let col = 0x5865f2;
+      if (m1 === m2) {
+        resultDesc = `🤝 **DRAW!** Both players picked ${emoji[m1]} **${m1.toUpperCase()}** — no VeltCoins changed hands.`;
+      } else if (beats[m1] === m2) {
+        eco1.coins += duel.amount;
+        eco2.coins = Math.max(0, eco2.coins - duel.amount);
+        saveData();
+        col = 0x47b840;
+        resultDesc = `🏆 <@${duel.p1}> (${emoji[m1]} ${m1}) defeated <@${duel.p2}> (${emoji[m2]} ${m2}) and won **+${duel.amount.toLocaleString()} VC**!`;
+      } else {
+        eco2.coins += duel.amount;
+        eco1.coins = Math.max(0, eco1.coins - duel.amount);
+        saveData();
+        col = 0x47b840;
+        resultDesc = `🏆 <@${duel.p2}> (${emoji[m2]} ${m2}) defeated <@${duel.p1}> (${emoji[m1]} ${m1}) and won **+${duel.amount.toLocaleString()} VC**!`;
+      }
+      await interaction.update({
+        embeds: [new EmbedBuilder().setColor(col).setTitle('⚔️ PvP Duel Result').setDescription(resultDesc)],
+        components: []
+      });
+      return true;
+    }
+  }
+
   // Interactive Suggestion Buttons (upvote / downvote / staff approve & deny)
   if (customId.startsWith('sug_')) {
     const parts = customId.split('_'); // sug_<action>_<id>
@@ -1323,6 +1498,7 @@ export async function handleAllInOneButton(interaction) {
 
 const MEMBER_COMMANDS_ONLY_IN_COMMANDS_CH = new Set([
   'daily', 'balance', 'rich', 'coinflip', 'shop', 'buy',
+  'duel', 'work', 'pay', 'rob', 'nether', 'serverinfo',
   'rank', 'leaderboard', 'mc-status', 'mc-skin', 'invites',
   'giveaway-list', 'whois', 'remind', 'suggest', 'poll', 'afk'
 ]);
@@ -2036,6 +2212,209 @@ export async function handleAllInOneCommand(interaction, client) {
     db.suggestions[sid] = suggestion;
     saveData();
     await interaction.reply({ embeds: [buildSuggestionEmbed(suggestion)], components: [buildSuggestionRow(suggestion)] });
+    return true;
+  }
+
+  if (commandName === 'duel') {
+    const opponent = interaction.options.getUser('opponent', true);
+    const amount = interaction.options.getInteger('amount', true);
+    if (opponent.bot || opponent.id === interaction.user.id) {
+      await interaction.reply({ content: 'Pick another human member to duel!', ephemeral: true });
+      return true;
+    }
+    const eco1 = getEco(interaction.user.id, interaction.user.username);
+    const eco2 = getEco(opponent.id, opponent.username);
+    if (eco1.coins < amount) {
+      await interaction.reply({ content: `❌ You only have **${eco1.coins.toLocaleString()} VC**.`, ephemeral: true });
+      return true;
+    }
+    if (eco2.coins < amount) {
+      await interaction.reply({ content: `❌ ${opponent.username} only has **${eco2.coins.toLocaleString()} VC**.`, ephemeral: true });
+      return true;
+    }
+    const duelId = Date.now().toString(36);
+    activeDuels.set(duelId, { p1: interaction.user.id, p2: opponent.id, amount, accepted: false, picks: {} });
+    setTimeout(() => activeDuels.delete(duelId), 5 * 60_000);
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`duel_accept_${duelId}`).setLabel('⚔️ Accept Duel').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`duel_decline_${duelId}`).setLabel('🏳️ Decline').setStyle(ButtonStyle.Danger)
+    );
+    await interaction.reply({
+      content: `${opponent}`,
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xe8b339)
+          .setTitle('⚔️ PvP VeltCoins Duel Challenge!')
+          .setDescription(`${interaction.user} challenged ${opponent} to a **${amount.toLocaleString()} VC** Sword-Shield-Bow duel!`)
+          .setFooter({ text: 'Expires in 5 minutes' })
+      ],
+      components: [row]
+    });
+    return true;
+  }
+
+  if (commandName === 'work') {
+    const eco = getEco(interaction.user.id, interaction.user.username);
+    const now = Date.now();
+    const cd = 3600_000;
+    if (now - (eco.lastWork || 0) < cd) {
+      const nextUnix = Math.floor(((eco.lastWork || 0) + cd) / 1000);
+      await interaction.reply({ content: `⏳ You're resting! Work again <t:${nextUnix}:R>.`, ephemeral: true });
+      return true;
+    }
+    const job = WORK_JOBS[Math.floor(Math.random() * WORK_JOBS.length)];
+    const pay = 75 + Math.floor(Math.random() * 106);
+    eco.coins += pay;
+    eco.lastWork = now;
+    saveData();
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x47b840)
+          .setTitle('⛏️ Shift Complete!')
+          .setDescription(`${job} and earned **+${pay} VC**!\nNew Balance: **${eco.coins.toLocaleString()} VC**`)
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'pay') {
+    const target = interaction.options.getUser('member', true);
+    const amount = interaction.options.getInteger('amount', true);
+    if (target.bot || target.id === interaction.user.id) {
+      await interaction.reply({ content: 'Pick another member to pay.', ephemeral: true });
+      return true;
+    }
+    const sender = getEco(interaction.user.id, interaction.user.username);
+    if (sender.coins < amount) {
+      await interaction.reply({ content: `❌ You only have **${sender.coins.toLocaleString()} VC**.`, ephemeral: true });
+      return true;
+    }
+    const rec = getEco(target.id, target.username);
+    sender.coins -= amount;
+    rec.coins += amount;
+    saveData();
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x47b840)
+          .setDescription(`💸 ${interaction.user} sent **${amount.toLocaleString()} VC** to ${target}!`)
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'rob') {
+    const target = interaction.options.getUser('member', true);
+    if (target.bot || target.id === interaction.user.id) {
+      await interaction.reply({ content: 'Pick another member to rob!', ephemeral: true });
+      return true;
+    }
+    const robber = getEco(interaction.user.id, interaction.user.username);
+    const victim = getEco(target.id, target.username);
+    const now = Date.now();
+    const cd = 2 * 3600_000;
+    if (now - (robber.lastRob || 0) < cd) {
+      const nextUnix = Math.floor(((robber.lastRob || 0) + cd) / 1000);
+      await interaction.reply({ content: `🚓 Heat is too high! Try robbing again <t:${nextUnix}:R>.`, ephemeral: true });
+      return true;
+    }
+    if (victim.coins < 100) {
+      await interaction.reply({ content: `${target.username} has fewer than 100 VC — not worth robbing!`, ephemeral: true });
+      return true;
+    }
+    robber.lastRob = now;
+    const success = Math.random() < 0.45;
+    if (success) {
+      const stolen = Math.max(25, Math.floor(victim.coins * (0.1 + Math.random() * 0.15)));
+      victim.coins = Math.max(0, victim.coins - stolen);
+      robber.coins += stolen;
+      saveData();
+      await interaction.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x47b840)
+            .setTitle('🥷 Heist Succeeded!')
+            .setDescription(`You snuck past ${target}'s iron golems and stole **+${stolen.toLocaleString()} VC**!\nNew Balance: **${robber.coins.toLocaleString()} VC**`)
+        ]
+      });
+    } else {
+      const fine = Math.min(robber.coins, Math.max(30, Math.floor(robber.coins * 0.15)));
+      robber.coins -= fine;
+      victim.coins += fine;
+      saveData();
+      await interaction.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0xe53935)
+            .setTitle('🚨 Busted!')
+            .setDescription(`You got caught trying to rob ${target} and paid a **-${fine.toLocaleString()} VC** fine!`)
+        ]
+      });
+    }
+    return true;
+  }
+
+  if (commandName === 'drop') {
+    const amount = interaction.options.getInteger('amount', true);
+    const dropId = Date.now().toString(36);
+    activeDrops.set(dropId, { amount, claimedBy: null });
+    setTimeout(() => activeDrops.delete(dropId), 10 * 60_000);
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`drop_claim_${dropId}`).setLabel(`🎁 CLAIM ${amount.toLocaleString()} VC`).setStyle(ButtonStyle.Success)
+    );
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xe8b339)
+          .setTitle('📦 VeltCoins Loot Crate Dropped!')
+          .setDescription(`First member to smash the button wins **${amount.toLocaleString()} VC**!`)
+      ],
+      components: [row]
+    });
+    return true;
+  }
+
+  if (commandName === 'nether') {
+    const x = interaction.options.getInteger('x', true);
+    const z = interaction.options.getInteger('z', true);
+    const from = interaction.options.getString('from') || 'overworld';
+    const outX = from === 'nether' ? x * 8 : Math.round(x / 8);
+    const outZ = from === 'nether' ? z * 8 : Math.round(z / 8);
+    const title = from === 'nether' ? '🔥 Nether → 🌍 Overworld' : '🌍 Overworld → 🔥 Nether';
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xd946ef)
+          .setTitle(`Portal Coordinates — ${title}`)
+          .addFields(
+            { name: from === 'nether' ? 'Nether Input' : 'Overworld Input', value: `\`X: ${x}, Z: ${z}\``, inline: true },
+            { name: from === 'nether' ? 'Overworld Portal' : 'Nether Portal', value: `\`X: ${outX}, Z: ${outZ}\``, inline: true }
+          )
+      ]
+    });
+    return true;
+  }
+
+  if (commandName === 'serverinfo') {
+    const upSec = Math.floor(process.uptime());
+    const upStr = `${Math.floor(upSec / 3600)}h ${Math.floor((upSec % 3600) / 60)}m`;
+    await interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x55aaff)
+          .setTitle(`📊 ${guild.name} — Server Dashboard`)
+          .setThumbnail(guild.iconURL({ size: 128 }))
+          .addFields(
+            { name: 'Members', value: `**${guild.memberCount}**`, inline: true },
+            { name: 'Boost Tier', value: `Level **${guild.premiumTier}** (${guild.premiumSubscriptionCount || 0} boosts)`, inline: true },
+            { name: 'Bot Uptime', value: `🟢 \`${upStr}\` (${client.ws.ping}ms)`, inline: true },
+            { name: 'Created', value: `<t:${Math.floor(guild.createdTimestamp / 1000)}:R>`, inline: true },
+            { name: 'Channels', value: `**${guild.channels.cache.size}**`, inline: true },
+            { name: 'Roles', value: `**${guild.roles.cache.size}**`, inline: true }
+          )
+      ]
+    });
     return true;
   }
 
