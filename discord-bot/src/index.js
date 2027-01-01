@@ -1644,13 +1644,13 @@ Answer accurately, concisely, and naturally ONLY for questions about VeltLaunche
 Knowledge Base:
 - Product: VeltLauncher — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows/macOS/Linux).
 - Pricing (USD) & Discounts (longer plans are cheaper per day):
-  • Weekly (7 Days): $2.99 (~$0.43/day)
-  • 2-Week Pass (14 Days): $4.99 (~$0.36/day — Save 17%)
-  • Monthly (30 Days): $7.99 (~$0.27/day — Save 38%)
-  • 3-Month Pass (90 Days): $19.99 (~$0.22/day — Save 48%)
-  • 6-Month Pass (180 Days): $34.99 (~$0.19/day — Save 54%)
-  • Yearly Pass (365 Days): $59.99 (~$0.16/day — Save 62%)
-  • Lifetime Access: $79.99 (one-time payment, all future updates)
+  • Weekly (7 Days): $2.49 (~$0.36/day)
+  • 2-Week Pass (14 Days): $4.29 (~$0.31/day — Save 14%)
+  • Monthly (30 Days): $6.99 (~$0.23/day — Save 35%)
+  • 3-Month Pass (90 Days): $17.49 (~$0.19/day — Save 45%)
+  • 6-Month Pass (180 Days): $29.99 (~$0.17/day — Save 53%)
+  • Yearly Pass (365 Days): $51.99 (~$0.14/day — Save 60%)
+  • Lifetime Access: $69.99 (one-time payment, all future updates)
 - How to buy: Check #pricing, open a General / Billing ticket in #tickets, pay, and receive your VELT-XXXX-XXXX-XXXX access key.
 - Keys & Device Limit: Keys work across updates and unlimited devices, with up to 2 simultaneous active devices (e.g., 1 PC + 1 phone). Open a ticket in #tickets for session kicks or renewals.
 - Android Setup: Download VeltLauncher APK from #downloads, set Battery Usage to Unrestricted for 24/7 background AFK, enter your access key, tap Sign In on the Microsoft Account card, approve in Chrome, then add your Java or Bedrock server (port is optional for Java; SRV records resolve automatically; Bedrock defaults to 19132).
@@ -1670,7 +1670,7 @@ Identity & Style Rules:
 VeltLauncher Knowledge Base (use when asked about VeltLauncher):
 - Product: VeltLauncher — ultra-lightweight, zero-video Minecraft AFK & Chat client for Native Android (APK) and PC (Windows standalone .exe / macOS / Linux).
 - Features: Java 1.21.11 + Bedrock support, Live Player List, Full-Color Block Minimap, Named Inventory, Chat, and Simultaneous Multi-Account runner on PC. Official Microsoft accounts only (no cracked/offline mode).
-- Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers (up to 2 simultaneous devices, e.g., 1 PC + 1 phone). Weekly $2.99, 2-Week $4.99, Monthly $7.99, 3-Month $19.99, 6-Month $34.99, Yearly $59.99, Lifetime $79.99.
+- Access & Plans: Key-based (\`VELT-XXXX-XXXX-XXXX\`) with Ad-Supported and Ad-Free Pro tiers (up to 2 simultaneous devices, e.g., 1 PC + 1 phone). Weekly $2.49, 2-Week $4.29, Monthly $6.99, 3-Month $17.49, 6-Month $29.99, Yearly $51.99, Lifetime $69.99.
 - Server Channels: Downloads in #downloads, Visual Setup Guide in #tutorial, Tickets in #tickets, Vouches in #vouches, Rules in #rules.`;
 
 const qaHistory = new Map();
@@ -1754,13 +1754,13 @@ async function answerSupportQuestion(question, _isOwner = false, historyKey = nu
   if (/price|cost|plan|how much|subscription|buy|purchase|pay/.test(q)) {
     return (
       '**VeltLauncher Plans (USD):**\n' +
-      '• **Weekly (7 Days):** $2.99 *(~$0.43/day)*\n' +
-      '• **2-Week Pass (14 Days):** $4.99 *(~$0.36/day — Save 17%)*\n' +
-      '• **Monthly (30 Days):** $7.99 *(~$0.27/day — Save 38%)*\n' +
-      '• **3-Month Pass (90 Days):** $19.99 *(~$0.22/day — Save 48%)*\n' +
-      '• **6-Month Pass (180 Days):** $34.99 *(~$0.19/day — Save 54%)*\n' +
-      '• **Yearly Pass (365 Days):** $59.99 *(~$0.16/day — Save 62%)*\n' +
-      '• **Lifetime Access:** $79.99 *(One-time payment, all future updates)*\n\n' +
+      '• **Weekly (7 Days):** $2.49 *(~$0.36/day)*\n' +
+      '• **2-Week Pass (14 Days):** $4.29 *(~$0.31/day — Save 14%)*\n' +
+      '• **Monthly (30 Days):** $6.99 *(~$0.23/day — Save 35%)*\n' +
+      '• **3-Month Pass (90 Days):** $17.49 *(~$0.19/day — Save 45%)*\n' +
+      '• **6-Month Pass (180 Days):** $29.99 *(~$0.17/day — Save 53%)*\n' +
+      '• **Yearly Pass (365 Days):** $51.99 *(~$0.14/day — Save 60%)*\n' +
+      '• **Lifetime Access:** $69.99 *(One-time payment, all future updates)*\n\n' +
       'Each key supports up to **2 simultaneous devices** (e.g., 1 PC + 1 phone).\n' +
       'To purchase and get your `VELT-XXXX-XXXX-XXXX` key, open a **General / Billing** ticket in **#tickets**!'
     );
