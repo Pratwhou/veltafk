@@ -24,6 +24,12 @@ import {
   heavyEngineCommands,
   initHeavyEngine
 } from './heavyEngine.js';
+import {
+  handleHeavyHttpRequest,
+  handleHeavyServiceCommand,
+  heavyServiceCommands,
+  initHeavyServices
+} from './heavyServices.js';
 import { shouldPurgeSupportQa } from './supportQaPurge.js';
 import {
   ActionRowBuilder,
@@ -617,7 +623,7 @@ const commands = [
     .setDescription('[Staff] Remove a member from the current ticket channel')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addUserOption((o) => o.setName('member').setDescription('Member to remove from this ticket').setRequired(true))
-].map((c) => c.toJSON()).concat(allInOneCommands, githubOwnerCommands, heavyEngineCommands);
+].map((c) => c.toJSON()).concat(allInOneCommands, githubOwnerCommands, heavyEngineCommands, heavyServiceCommands);
 
 const client = new Client({
   intents: [
@@ -789,6 +795,7 @@ client.once('ready', async () => {
 
   // HeavyEngine: NVMe codebase mirror/indexer, autonomous VeltLauncher bug-fixer, live telemetry & PNG charts
   initHeavyEngine(client);
+  initHeavyServices(client);
 
   // Auto-purge 🤖│support-questions only after 30 minutes of complete inactivity
   // (resets on messages, bot replies, and typing events; preserves the 1st intro embed)
@@ -1375,6 +1382,7 @@ client.on('interactionCreate', async (interaction) => {
 
     if (await handleAllInOneCommand(interaction, client)) return;
     if (await handleHeavyEngineCommand(interaction, client)) return;
+    if (await handleHeavyServiceCommand(interaction)) return;
     if (await handleGithubCommand(interaction)) return;
 
     if (commandName === 'serverinfo') {
@@ -2253,6 +2261,8 @@ if (process.env.PORT) {
           migratedTo: 'http://bot.heavycore.in:40033'
         });
       }
+
+      if (handleHeavyHttpRequest(req, res, client)) return;
 
       const wsReady = client.isReady() && client.ws.status === 0;
       const uptimeSec = Math.floor(process.uptime());
