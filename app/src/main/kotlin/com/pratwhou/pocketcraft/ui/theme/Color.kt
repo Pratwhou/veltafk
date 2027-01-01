@@ -5,9 +5,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * Classic Minecraft-inspired UI palette:
- * - Dark: Deepslate / Obsidian Minecraft GUI + Emerald Grass Green accent
- * - Light: Classic Minecraft Stone GUI (#C6C6C6) + Play-button Grass Green accent
+ * Obsidian Prism & Frosted Pearl palette:
+ * - Dark: Deep OLED Midnight Obsidian + Electric Amethyst Violet & Prism Cyan glow
+ * - Light: Frosted Pearl + Royal Violet & Ocean Cyan accents
  */
 @Immutable
 data class VeltPalette(
@@ -37,52 +37,52 @@ data class VeltPalette(
 
 val DarkVeltPalette = VeltPalette(
     isDark = true,
-    canvas = Color(0xFF141619),
-    surface1 = Color(0xFF1E2228),
-    surface2 = Color(0xFF282D36),
-    surface3 = Color(0xFF343B47),
-    hairline = Color(0xFF3A414F),
-    hairlineStrong = Color(0xFF5A6375),
-    inkPrimary = Color(0xFFF3F3EE),
-    inkSecondary = Color(0xFFB0B6C0),
-    inkMuted = Color(0xFF777E8C),
-    accent = Color(0xFF47B840),
-    accentBg = Color(0xFF1A3319),
-    accentInk = Color(0xFF0E140E),
-    online = Color(0xFF55FF55),
-    onlineBg = Color(0xFF162C1A),
-    danger = Color(0xFFE53935),
-    dangerBg = Color(0xFF311819),
-    dangerInk = Color(0xFFFF7A75),
-    java = Color(0xFF55AAFF),
-    javaBg = Color(0xFF162536),
-    bedrock = Color(0xFFE8B339),
-    bedrockBg = Color(0xFF2E2514)
+    canvas = Color(0xFF090B12),
+    surface1 = Color(0xFF111524),
+    surface2 = Color(0xFF192036),
+    surface3 = Color(0xFF232C47),
+    hairline = Color(0xFF273152),
+    hairlineStrong = Color(0xFF3F4E7C),
+    inkPrimary = Color(0xFFF4F6FF),
+    inkSecondary = Color(0xFFA7B2D0),
+    inkMuted = Color(0xFF6B7699),
+    accent = Color(0xFF8B5CF6),
+    accentBg = Color(0xFF1E163A),
+    accentInk = Color(0xFFFAF8FF),
+    online = Color(0xFF22D3EE),
+    onlineBg = Color(0xFF0D2835),
+    danger = Color(0xFFF43F5E),
+    dangerBg = Color(0xFF31121E),
+    dangerInk = Color(0xFFFF8BA0),
+    java = Color(0xFF38BDF8),
+    javaBg = Color(0xFF0D2338),
+    bedrock = Color(0xFFC084FC),
+    bedrockBg = Color(0xFF25153A)
 )
 
 val LightVeltPalette = VeltPalette(
     isDark = false,
-    canvas = Color(0xFFC6C6C6),
-    surface1 = Color(0xFFDCDCD8),
-    surface2 = Color(0xFFB4B4B0),
-    surface3 = Color(0xFFA0A09C),
-    hairline = Color(0xFF8B8B8B),
-    hairlineStrong = Color(0xFF555555),
-    inkPrimary = Color(0xFF1D1E20),
-    inkSecondary = Color(0xFF42454A),
-    inkMuted = Color(0xFF63676E),
-    accent = Color(0xFF3C8527),
-    accentBg = Color(0xFFC9DEC3),
-    accentInk = Color(0xFFF8FBF7),
-    online = Color(0xFF2A7A22),
-    onlineBg = Color(0xFFC9E3C6),
-    danger = Color(0xFFC62828),
-    dangerBg = Color(0xFFE8C9C9),
-    dangerInk = Color(0xFF991B1B),
-    java = Color(0xFF1B5FA8),
-    javaBg = Color(0xFFC9DCEF),
-    bedrock = Color(0xFF94610F),
-    bedrockBg = Color(0xFFEADBC2)
+    canvas = Color(0xFFF3F5FB),
+    surface1 = Color(0xFFFFFFFF),
+    surface2 = Color(0xFFE9EEF9),
+    surface3 = Color(0xFFDCE3F4),
+    hairline = Color(0xFFD0D9EE),
+    hairlineStrong = Color(0xFF9EB0D6),
+    inkPrimary = Color(0xFF121626),
+    inkSecondary = Color(0xFF475272),
+    inkMuted = Color(0xFF7B87A8),
+    accent = Color(0xFF6D28D9),
+    accentBg = Color(0xFFEDE9FE),
+    accentInk = Color(0xFFFFFFFF),
+    online = Color(0xFF0891B2),
+    onlineBg = Color(0xFFCFFAFE),
+    danger = Color(0xFFE11D48),
+    dangerBg = Color(0xFFFFE4E6),
+    dangerInk = Color(0xFFBE123C),
+    java = Color(0xFF0284C7),
+    javaBg = Color(0xFFE0F2FE),
+    bedrock = Color(0xFF9333EA),
+    bedrockBg = Color(0xFFF3E8FF)
 )
 
 val LocalVeltPalette = staticCompositionLocalOf { DarkVeltPalette }

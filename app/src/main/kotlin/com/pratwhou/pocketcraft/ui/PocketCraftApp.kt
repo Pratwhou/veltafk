@@ -8,7 +8,27 @@ import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -180,22 +200,31 @@ fun PocketCraftApp() {
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    when (activeTab) {
-                        NavTab.CONNECT -> ConnectTab(state = state)
-                        NavTab.CHAT -> ChatTab(
-                            state = state,
-                            onOpenAddMacro = { showAddMacro = true },
-                            onJumpToInventory = {
-                                minimizedContainerId = -1
-                                activeTab = NavTab.INVENTORY
-                            }
-                        )
-                        NavTab.CONTROLS -> ControlsTab(state = state)
-                        NavTab.INVENTORY -> InventoryTab(
-                            state = state,
-                            onExpandContainer = { minimizedContainerId = -1 }
-                        )
-                        NavTab.AFK -> AfkTab(state = state)
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 32 }) togetherWith
+                                fadeOut(tween(140))
+                        },
+                        label = "mainTabTransition"
+                    ) { tab ->
+                        when (tab) {
+                            NavTab.CONNECT -> ConnectTab(state = state)
+                            NavTab.CHAT -> ChatTab(
+                                state = state,
+                                onOpenAddMacro = { showAddMacro = true },
+                                onJumpToInventory = {
+                                    minimizedContainerId = -1
+                                    activeTab = NavTab.INVENTORY
+                                }
+                            )
+                            NavTab.CONTROLS -> ControlsTab(state = state)
+                            NavTab.INVENTORY -> InventoryTab(
+                                state = state,
+                                onExpandContainer = { minimizedContainerId = -1 }
+                            )
+                            NavTab.AFK -> AfkTab(state = state)
+                        }
                     }
                 }
 
@@ -302,11 +331,62 @@ private fun TopBar(
         label = "food"
     )
 
+    val aurora = rememberInfiniteTransition(label = "aurora")
+    val pulseScale by aurora.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 1.65f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseScale"
+    )
+    val pulseAlpha by aurora.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseAlpha"
+    )
+    val shimmerShift by aurora.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmerShift"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(c.surface1)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        c.surface1,
+                        c.surface1.copy(alpha = 0.98f)
+                    )
+                )
+            )
     ) {
+        // Living Prism Aurora Top Accent Strip
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            c.accent.copy(alpha = 0.45f + 0.55f * shimmerShift),
+                            c.online.copy(alpha = 0.95f),
+                            c.bedrock.copy(alpha = 0.9f - 0.4f * shimmerShift)
+                        )
+                    )
+                )
+        )
         // Row 1: VL Crest + Server Name + Theme Toggle + Leave
         Row(
             modifier = Modifier
@@ -323,15 +403,29 @@ private fun TopBar(
                 VeltLogoMark(
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .border(1.dp, c.hairlineStrong, RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, c.accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                 )
                 Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(dotColor)
-                )
+                    modifier = Modifier.size(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.connectionState == ConnectionState.ONLINE) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .scale(pulseScale)
+                                .clip(CircleShape)
+                                .background(c.online.copy(alpha = pulseAlpha))
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
                 Text(
                     text = state.activeServer?.name ?: "VeltLauncher",
                     color = c.inkPrimary,
@@ -358,7 +452,7 @@ private fun TopBar(
                     shape = RoundedCornerShape(2.dp)
                 ) {
                     Text(
-                        text = if (c.isDark) "STONE" else "DARK",
+                        text = if (c.isDark) "PEARL" else "PRISM",
                         color = c.accent,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -366,7 +460,7 @@ private fun TopBar(
                         letterSpacing = 0.5.sp,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
 
@@ -503,8 +597,12 @@ private fun TopBar(
             }
         }
 
-        // Minecraft Pixel Hearts & Hunger Bar + Tappable Coordinates (only shown while active to keep UI clean!)
-        if (isActive) {
+        // Minecraft Pixel Hearts & Hunger Bar + Tappable Coordinates (smoothly expands while active!)
+        AnimatedVisibility(
+            visible = isActive,
+            enter = expandVertically(tween(260)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1251,8 +1349,13 @@ private fun ConnectTab(state: PocketCraftUiState) {
             }
         }
 
-        // Collapsible Add Server Section (keeps main screen clean!)
-        if (showAddServer) {
+        // Collapsible Add Server Section (smooth spring animation!)
+        AnimatedVisibility(
+            visible = showAddServer,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(200)) + fadeOut(tween(140))
+        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader(title = "ADD SERVER", trailing = "Microsoft Auth")
 
         Panel {
@@ -1387,12 +1490,13 @@ private fun ConnectTab(state: PocketCraftUiState) {
                             showAddServer = false
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Save & Connect", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
+        }
         }
         }
         Spacer(Modifier.height(8.dp))
@@ -3931,11 +4035,26 @@ private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
         ) {
             NavTab.entries.forEach { tab ->
                 val selected = tab == activeTab
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) c.accent.copy(alpha = 0.18f) else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "navBg"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) c.accent else c.inkMuted,
+                    animationSpec = tween(220),
+                    label = "navTint"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.16f else 1.0f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    label = "navScale"
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) c.accent.copy(alpha = 0.14f) else Color.Transparent)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pillBg)
                         .clickable { onSelect(tab) }
                         .padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3944,12 +4063,12 @@ private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        tint = if (selected) c.accent else c.inkMuted,
-                        modifier = Modifier.size(19.dp)
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp).scale(iconScale)
                     )
                     Text(
                         text = tab.label,
-                        color = if (selected) c.accent else c.inkMuted,
+                        color = iconTint,
                         fontSize = 9.5.sp,
                         fontFamily = FontFamily.Monospace,
                         letterSpacing = 0.4.sp,
@@ -4008,10 +4127,21 @@ private fun Panel(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = c.surface1,
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, borderColor ?: c.hairline)
     ) {
-        Box(modifier = Modifier.padding(14.dp)) { content() }
+        Box(
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            c.surface2.copy(alpha = if (c.isDark) 0.22f else 0.12f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(14.dp)
+        ) { content() }
     }
 }
 
@@ -4033,7 +4163,7 @@ private fun FlatInput(
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = modifier,
-        shape = RoundedCornerShape(2.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = c.accent,
             unfocusedBorderColor = c.hairlineStrong,
