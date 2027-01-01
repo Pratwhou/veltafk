@@ -40,7 +40,11 @@ data class AfkSettings(
     val autoJoinEnabled: Boolean = false,
     val autoJoinCommand: String = "",
     val autoJoinDelaySec: Int = 3,
-    val afkTimerMinutes: Int = 0
+    val afkTimerMinutes: Int = 0,
+    val chatTimestamps: Boolean = false,
+    val autoReplyEnabled: Boolean = false,
+    val autoReplyTrigger: String = "",
+    val autoReplyResponse: String = ""
 )
 
 @Serializable
@@ -73,7 +77,8 @@ data class AppConfig(
     val macros: List<String> = listOf("/home", "/spawn", "/bal", "/tpa", "/warp"),
     val commandLoops: List<CommandLoop> = emptyList(),
     val afk: AfkSettings = AfkSettings(),
-    val darkMode: Boolean = true
+    val darkMode: Boolean = true,
+    val themeId: String = "stealth"
 )
 
 @Serializable

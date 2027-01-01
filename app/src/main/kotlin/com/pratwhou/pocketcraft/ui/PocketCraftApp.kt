@@ -78,10 +78,12 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsMartialArts
@@ -126,6 +128,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -149,6 +152,7 @@ import com.pratwhou.pocketcraft.model.ServerEdition
 import com.pratwhou.pocketcraft.model.ServerEntry
 import com.pratwhou.pocketcraft.protocol.MinecraftCatalog
 import com.pratwhou.pocketcraft.service.PocketCraftController
+import com.pratwhou.pocketcraft.ui.theme.AllVeltPalettes
 import com.pratwhou.pocketcraft.ui.theme.VeltTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -171,6 +175,7 @@ fun PocketCraftApp() {
     var showAddMacro by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var showPlayers by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
     var minimizedContainerId by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(state.openContainer?.containerId) {
@@ -192,7 +197,8 @@ fun PocketCraftApp() {
                 TopBar(
                     state = state,
                     onOpenPlayers = { showPlayers = true },
-                    onOpenLogs = { showLogs = true }
+                    onOpenLogs = { showLogs = true },
+                    onOpenThemes = { showThemePicker = true }
                 )
 
                 Box(
@@ -262,6 +268,17 @@ fun PocketCraftApp() {
         )
     }
 
+    if (showThemePicker) {
+        ThemePickerDialog(
+            currentThemeId = c.id,
+            onSelect = { id ->
+                PocketCraftController.setTheme(id)
+                showThemePicker = false
+            },
+            onDismiss = { showThemePicker = false }
+        )
+    }
+
     state.msaPrompt?.let { prompt ->
         MicrosoftSignInDialog(
             prompt = prompt,
@@ -313,7 +330,8 @@ fun PocketCraftApp() {
 private fun TopBar(
     state: PocketCraftUiState,
     onOpenPlayers: () -> Unit,
-    onOpenLogs: () -> Unit
+    onOpenLogs: () -> Unit,
+    onOpenThemes: () -> Unit
 ) {
     val c = VeltTheme.colors
     val isActive = state.connectionState != ConnectionState.DISCONNECTED
@@ -445,23 +463,34 @@ private fun TopBar(
             ) {
                 Surface(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(2.dp))
-                        .clickable { PocketCraftController.toggleDarkMode() },
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenThemes),
                     color = c.surface2,
-                    border = BorderStroke(1.dp, c.hairlineStrong),
-                    shape = RoundedCornerShape(2.dp)
+                    border = BorderStroke(1.dp, c.accent.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text(
-                        text = if (c.isDark) "PEARL" else "PRISM",
-                        color = c.accent,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(c.accent)
+                        )
+                        Text(
+                            text = c.label.substringBefore(" ").uppercase(),
+                            color = c.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
                 if (isActive) {
@@ -1563,8 +1592,16 @@ private fun ChatTab(
     var tabBaseInput by remember { mutableStateOf("") }
     var tabCycleIndex by remember { mutableStateOf(-1) }
     var lastAppliedCompletion by remember { mutableStateOf<String?>(null) }
+    var sentHistory by remember { mutableStateOf(listOf<String>()) }
+    var historyIndex by remember { mutableIntStateOf(-1) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val displayedChat = remember(state.chat, searchQuery, showSearch) {
+        val q = if (showSearch) searchQuery.trim() else ""
+        if (q.isEmpty()) state.chat else state.chat.filter { it.plain.contains(q, ignoreCase = true) }
+    }
 
     fun applySuggestion(base: String, start: Int, length: Int, choice: String, appendSpace: Boolean = false): String {
         val safeStart = start.coerceIn(0, base.length)
@@ -1579,8 +1616,13 @@ private fun ChatTab(
     }
 
     fun submitInput() {
-        if (input.isNotBlank()) {
-            PocketCraftController.sendChat(input)
+        val trimmed = input.trim()
+        if (trimmed.isNotEmpty()) {
+            PocketCraftController.sendChat(trimmed)
+            if (sentHistory.firstOrNull() != trimmed) {
+                sentHistory = (listOf(trimmed) + sentHistory).take(40)
+            }
+            historyIndex = -1
             input = ""
             lastAppliedCompletion = null
             tabBaseInput = ""
@@ -1589,9 +1631,9 @@ private fun ChatTab(
         }
     }
 
-    LaunchedEffect(state.chat.size) {
-        if (state.chat.isNotEmpty()) {
-            listState.animateScrollToItem(state.chat.lastIndex)
+    LaunchedEffect(displayedChat.size) {
+        if (displayedChat.isNotEmpty() && searchQuery.isBlank()) {
+            listState.animateScrollToItem(displayedChat.lastIndex)
         }
     }
 
@@ -1606,20 +1648,114 @@ private fun ChatTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // ChatCraft-style Compact Chat Utility Bar (Search + Timestamps + Auto-Reply badge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            showSearch = !showSearch
+                            if (!showSearch) searchQuery = ""
+                        },
+                    color = if (showSearch) c.accentBg else c.surface2,
+                    border = BorderStroke(1.dp, if (showSearch) c.accent else c.hairlineStrong),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = "Search chat",
+                            tint = if (showSearch) c.accent else c.inkSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (showSearch && searchQuery.isNotBlank()) "SEARCH (${displayedChat.size})" else "SEARCH",
+                            color = if (showSearch) c.accent else c.inkSecondary,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                val showTime = state.config.afk.chatTimestamps
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            PocketCraftController.updateAfk { it.copy(chatTimestamps = !it.chatTimestamps) }
+                        },
+                    color = if (showTime) c.accentBg else c.surface2,
+                    border = BorderStroke(1.dp, if (showTime) c.accent else c.hairlineStrong),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = if (showTime) "TIME: ON" else "TIME: OFF",
+                        color = if (showTime) c.accent else c.inkSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (state.config.afk.autoReplyEnabled && state.config.afk.autoReplyTrigger.isNotBlank()) {
+                Surface(
+                    color = c.onlineBg,
+                    border = BorderStroke(1.dp, c.online.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = "AUTO-REPLY ON",
+                        color = c.online,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showSearch,
+            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+        ) {
+            FlatInput(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = "Filter chat messages",
+                placeholder = "Type player name or keyword..."
+            )
+        }
+
         Surface(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
             color = c.surface1,
-            shape = RoundedCornerShape(3.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, c.hairline)
         ) {
-            if (state.chat.isEmpty()) {
+            if (displayedChat.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Live chat appears here once connected.", color = c.inkMuted, fontSize = 13.sp)
+                    Text(
+                        text = if (showSearch && searchQuery.isNotBlank()) "No messages match \"$searchQuery\"." else "Live chat appears here once connected.",
+                        color = c.inkMuted,
+                        fontSize = 13.sp
+                    )
                 }
             } else {
                 LazyColumn(
@@ -1627,7 +1763,7 @@ private fun ChatTab(
                     contentPadding = PaddingValues(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    items(state.chat, key = { it.id }) { line ->
+                    items(displayedChat, key = { it.id }) { line ->
                         val bg = if (line.keywordHit != null) c.accentBg else Color.Transparent
                         val color = when {
                             line.isError -> c.dangerInk
@@ -1644,7 +1780,7 @@ private fun ChatTab(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(2.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(bg)
                                 .clickable {
                                     val cm = chatCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1654,12 +1790,14 @@ private fun ChatTab(
                                 .padding(horizontal = 6.dp, vertical = 3.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = timeFmt.format(Date(line.timestampMs)),
-                                color = c.inkMuted,
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
+                            if (state.config.afk.chatTimestamps) {
+                                Text(
+                                    text = timeFmt.format(Date(line.timestampMs)),
+                                    color = c.inkMuted,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                             Text(
                                 text = styledText,
                                 color = color,
@@ -1874,17 +2012,68 @@ private fun ChatTab(
             }
         }
 
-        // Grounded Input Bar with TAB Autocomplete Button
+        // Grounded Input Bar with Chat History Arrows (↑/↓) + TAB Autocomplete + Send
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(2.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(c.surface1)
-                .border(1.dp, c.hairlineStrong, RoundedCornerShape(2.dp))
-                .padding(start = 10.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                .border(1.dp, c.hairlineStrong, RoundedCornerShape(10.dp))
+                .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            // Up / Down Sent Command History Buttons (ChatCraft parity)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .size(width = 24.dp, height = 18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(enabled = sentHistory.isNotEmpty()) {
+                            val nextIdx = (historyIndex + 1).coerceAtMost(sentHistory.lastIndex)
+                            historyIndex = nextIdx
+                            input = sentHistory[nextIdx]
+                        },
+                    color = c.surface2,
+                    border = BorderStroke(1.dp, c.hairline),
+                    shape = RoundedCornerShape(4.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = "Previous command",
+                            tint = if (sentHistory.isNotEmpty()) c.inkPrimary else c.inkMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(width = 24.dp, height = 18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(enabled = historyIndex >= 0) {
+                            if (historyIndex > 0) {
+                                historyIndex -= 1
+                                input = sentHistory[historyIndex]
+                            } else {
+                                historyIndex = -1
+                                input = ""
+                            }
+                        },
+                    color = c.surface2,
+                    border = BorderStroke(1.dp, c.hairline),
+                    shape = RoundedCornerShape(4.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.ArrowDownward,
+                            contentDescription = "Next command",
+                            tint = if (historyIndex >= 0) c.inkPrimary else c.inkMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { next ->
@@ -2620,6 +2809,12 @@ private fun AfkTab(state: PocketCraftUiState) {
     var autoJoinCmdText by remember(state.config.afk.autoJoinCommand) {
         mutableStateOf(state.config.afk.autoJoinCommand)
     }
+    var autoReplyTriggerText by remember(state.config.afk.autoReplyTrigger) {
+        mutableStateOf(state.config.afk.autoReplyTrigger)
+    }
+    var autoReplyResponseText by remember(state.config.afk.autoReplyResponse) {
+        mutableStateOf(state.config.afk.autoReplyResponse)
+    }
     var testingDm by remember { mutableStateOf(false) }
     var loopCmd by remember { mutableStateOf("") }
     var loopAmount by remember { mutableStateOf("60") }
@@ -2656,14 +2851,70 @@ private fun AfkTab(state: PocketCraftUiState) {
         val clockStr = String.format("%02d:%02d:%02d", tHrs, tMins, tSecs)
         val limitMin = state.config.afk.afkTimerMinutes
 
+        val ringProgress = if (!isOnlineNow) {
+            0f
+        } else if (limitMin > 0) {
+            (afkElapsedSec.toFloat() / (limitMin * 60f)).coerceIn(0.03f, 1f)
+        } else {
+            1f
+        }
+        val animRing by animateFloatAsState(
+            targetValue = ringProgress,
+            animationSpec = tween(420),
+            label = "afkRing"
+        )
+
         Panel(borderColor = if (isOnlineNow) c.online.copy(alpha = 0.6f) else c.hairlineStrong) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // Circular Ring AFK Progress Gauge
+                    Box(
+                        modifier = Modifier.size(66.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val strokeW = 5.5.dp.toPx()
+                            val inset = strokeW / 2f
+                            val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                            drawArc(
+                                color = c.surface3,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            )
+                            if (animRing > 0f) {
+                                drawArc(
+                                    brush = Brush.sweepGradient(
+                                        colors = listOf(c.accent, c.online, c.accent)
+                                    ),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * animRing,
+                                    useCenter = false,
+                                    topLeft = Offset(inset, inset),
+                                    size = arcSize,
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (!isOnlineNow) "IDLE" else if (limitMin > 0) "${(animRing * 100).toInt()}%" else "LIVE",
+                            color = if (isOnlineNow) c.online else c.inkMuted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = "AFK SESSION TIMER",
                             color = if (isOnlineNow) c.online else c.inkMuted,
@@ -2673,22 +2924,24 @@ private fun AfkTab(state: PocketCraftUiState) {
                             letterSpacing = 0.7.sp
                         )
                         Text(
+                            text = clockStr,
+                            color = if (isOnlineNow) c.online else c.inkPrimary,
+                            fontSize = 24.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
                             text = if (isOnlineNow) {
                                 "Online on ${state.activeServer?.name ?: "server"}"
                             } else {
                                 "Offline — connect to start timer"
                             },
                             color = c.inkSecondary,
-                            fontSize = 11.5.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = clockStr,
-                        color = if (isOnlineNow) c.online else c.inkPrimary,
-                        fontSize = 24.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
 
                 HorizontalDivider(thickness = 1.dp, color = c.hairline)
@@ -2997,6 +3250,47 @@ private fun AfkTab(state: PocketCraftUiState) {
                                     inactiveTrackColor = c.surface3
                                 )
                             )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+                    AfkToggleRow(
+                        title = "Chat Auto-Responder",
+                        subtitle = "Reply automatically when chat matches a phrase (15s cooldown)",
+                        checked = state.config.afk.autoReplyEnabled,
+                        onCheckedChange = { v -> PocketCraftController.updateAfk { it.copy(autoReplyEnabled = v) } }
+                    )
+                    if (state.config.afk.autoReplyEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlatInput(
+                                value = autoReplyTriggerText,
+                                onValueChange = { autoReplyTriggerText = it },
+                                label = "When chat contains",
+                                placeholder = "e.g. are you afk  or  welcome"
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                FlatInput(
+                                    modifier = Modifier.weight(1f),
+                                    value = autoReplyResponseText,
+                                    onValueChange = { autoReplyResponseText = it },
+                                    label = "Auto-Reply Message",
+                                    placeholder = "e.g. nope, just farming!"
+                                )
+                                Button(
+                                    onClick = {
+                                        PocketCraftController.updateAfk {
+                                            it.copy(
+                                                autoReplyTrigger = autoReplyTriggerText.trim(),
+                                                autoReplyResponse = autoReplyResponseText.trim()
+                                            )
+                                        }
+                                        Toast.makeText(context, "Saved Auto-Responder rule", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text("Save", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                     if (BuildConfig.OWNER_EDITION) {
@@ -4019,61 +4313,185 @@ private fun AddMacroDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
+private fun ThemePickerDialog(
+    currentThemeId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
     val c = VeltTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(c.surface1)
-    ) {
-        HorizontalDivider(thickness = 1.dp, color = c.hairline)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceAround
-        ) {
-            NavTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) c.accent.copy(alpha = 0.18f) else Color.Transparent,
-                    animationSpec = tween(220),
-                    label = "navBg"
-                )
-                val iconTint by animateColorAsState(
-                    targetValue = if (selected) c.accent else c.inkMuted,
-                    animationSpec = tween(220),
-                    label = "navTint"
-                )
-                val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.16f else 1.0f,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                    label = "navScale"
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(pillBg)
-                        .clickable { onSelect(tab) }
-                        .padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = iconTint,
-                        modifier = Modifier.size(19.dp).scale(iconScale)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface1,
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Palette, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
+                Column {
+                    Text(
+                        "APPEARANCE THEMES",
+                        color = c.inkPrimary,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = tab.label,
-                        color = iconTint,
-                        fontSize = 9.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.4.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        "Instant live switching · 6 flagship palettes",
+                        color = c.inkSecondary,
+                        fontSize = 11.sp
                     )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AllVeltPalettes.forEach { pal ->
+                    val selected = pal.id == currentThemeId
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(pal.id) },
+                        color = if (selected) pal.accent.copy(alpha = 0.14f) else c.surface2,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) pal.accent else c.hairlineStrong
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(pal.canvas, pal.accent, pal.online).forEach { swatch ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch)
+                                                .border(1.dp, c.hairlineStrong, CircleShape)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = pal.label,
+                                        color = c.inkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (pal.isDark) "Dark OLED" else "Light Mode",
+                                        color = c.inkSecondary,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+                            if (selected) {
+                                Surface(
+                                    color = pal.accent,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "ACTIVE",
+                                        color = pal.accentInk,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = c.accent, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
+    val c = VeltTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(c.canvas)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = c.surface1.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, c.hairlineStrong),
+            shape = RoundedCornerShape(20.dp),
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                NavTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) c.accent.copy(alpha = 0.18f) else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "navBg"
+                    )
+                    val iconTint by animateColorAsState(
+                        targetValue = if (selected) c.accent else c.inkMuted,
+                        animationSpec = tween(220),
+                        label = "navTint"
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.16f else 1.0f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                        label = "navScale"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(pillBg)
+                            .clickable { onSelect(tab) }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = iconTint,
+                            modifier = Modifier.size(19.dp).scale(iconScale)
+                        )
+                        Text(
+                            text = tab.label,
+                            color = iconTint,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 0.4.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
                 }
             }
         }

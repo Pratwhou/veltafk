@@ -49,7 +49,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by PocketCraftController.uiState.collectAsState()
-            val darkMode = state.config.darkMode
+            val themeId = state.config.themeId
+            val darkMode = if (themeId.isNotBlank()) themeId != "pearl" else state.config.darkMode
             LaunchedEffect(darkMode) {
                 val barStyle = if (darkMode) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -61,7 +62,7 @@ class MainActivity : ComponentActivity() {
                 }
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
-            PocketCraftTheme(darkTheme = darkMode) {
+            PocketCraftTheme(darkTheme = darkMode, themeId = themeId) {
                 PocketCraftApp()
             }
         }

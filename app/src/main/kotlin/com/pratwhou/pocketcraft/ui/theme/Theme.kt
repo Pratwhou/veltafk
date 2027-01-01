@@ -46,10 +46,43 @@ object VeltTheme {
 @Composable
 fun PocketCraftTheme(
     darkTheme: Boolean = true,
+    themeId: String? = null,
     content: @Composable () -> Unit
 ) {
-    val palette = if (darkTheme) DarkVeltPalette else LightVeltPalette
-    val colorScheme = if (darkTheme) VeltDarkColorScheme else VeltLightColorScheme
+    val palette = veltPaletteById(themeId, fallbackDark = darkTheme)
+    val colorScheme = if (palette.isDark) {
+        darkColorScheme(
+            primary = palette.accent,
+            onPrimary = palette.accentInk,
+            secondary = palette.java,
+            onSecondary = palette.canvas,
+            background = palette.canvas,
+            onBackground = palette.inkPrimary,
+            surface = palette.surface1,
+            onSurface = palette.inkPrimary,
+            surfaceVariant = palette.surface2,
+            onSurfaceVariant = palette.inkSecondary,
+            error = palette.danger,
+            onError = palette.accentInk,
+            outline = palette.hairlineStrong
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.accent,
+            onPrimary = palette.accentInk,
+            secondary = palette.java,
+            onSecondary = palette.surface1,
+            background = palette.canvas,
+            onBackground = palette.inkPrimary,
+            surface = palette.surface1,
+            onSurface = palette.inkPrimary,
+            surfaceVariant = palette.surface2,
+            onSurfaceVariant = palette.inkSecondary,
+            error = palette.danger,
+            onError = palette.accentInk,
+            outline = palette.hairlineStrong
+        )
+    }
     CompositionLocalProvider(LocalVeltPalette provides palette) {
         MaterialTheme(
             colorScheme = colorScheme,

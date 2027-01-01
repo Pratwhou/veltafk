@@ -70,6 +70,7 @@ object PocketCraftController {
         var connectedAtMs: Long? = null,
         var afkStopJob: Job? = null,
         var lastKickAlertAtMs: Long = 0L,
+        var lastAutoReplyAtMs: Long = 0L,
         var statusMessage: String = "Connecting to ${server.host}:${server.port}...",
         var lastError: String? = null,
         var username: String? = null,
@@ -587,6 +588,27 @@ object PocketCraftController {
                 override fun onChat(line: ChatLine) {
                     synchronized(sessionsLock) {
                         rec.chat = (rec.chat + line).takeLast(180)
+                        val afkAuto = _uiState.value.config.afk
+                        val trig = afkAuto.autoReplyTrigger.trim()
+                        val resp = afkAuto.autoReplyResponse.trim()
+                        if (!line.isSystem && !line.isError && afkAuto.autoReplyEnabled && trig.isNotEmpty() && resp.isNotEmpty()) {
+                            val plain = line.plain
+                            val selfName = rec.username ?: rec.server.accountLabel
+                            val isSelfEcho = selfName.isNotBlank() && (
+                                plain.startsWith("<$selfName>", ignoreCase = true) ||
+                                    plain.startsWith("$selfName:", ignoreCase = true) ||
+                                    plain.contains(resp, ignoreCase = true)
+                                )
+                            val nowMs = System.currentTimeMillis()
+                            if (!isSelfEcho && plain.contains(trig, ignoreCase = true) && nowMs - rec.lastAutoReplyAtMs >= 15_000L) {
+                                rec.lastAutoReplyAtMs = nowMs
+                                authScope.launch {
+                                    kotlinx.coroutines.delay(900L)
+                                    rec.engine.sendChat(resp)
+                                    appendLog(LogEntry(level = "AUTO-REPLY", message = "[${rec.server.accountLabel}] Matched \"$trig\" -> $resp"))
+                                }
+                            }
+                        }
                         if (activeSessionId == rec.id) publishStateLocked(ctx)
                     }
                 }
@@ -1133,11 +1155,18 @@ object PocketCraftController {
         synchronized(sessionsLock) { sessions.values.forEach { it.engine.updateAfkSettings(nextAfk) } }
     }
 
-    fun toggleDarkMode() {
+    fun setTheme(themeId: String) {
+        val cleanId = themeId.trim().lowercase().ifBlank { "stealth" }
         val cur = _uiState.value.config
-        val nextCfg = cur.copy(darkMode = !cur.darkMode)
+        val nextCfg = cur.copy(themeId = cleanId, darkMode = cleanId != "pearl")
         store?.saveConfig(nextCfg)
         _uiState.update { it.copy(config = nextCfg) }
+    }
+
+    fun toggleDarkMode() {
+        val cur = _uiState.value.config
+        val nextId = if (cur.themeId == "pearl") "stealth" else "pearl"
+        setTheme(nextId)
     }
 }
 
