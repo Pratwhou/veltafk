@@ -19,6 +19,7 @@ import com.pratwhou.pocketcraft.MainActivity
 import com.pratwhou.pocketcraft.R
 import com.pratwhou.pocketcraft.auth.LicenseClient
 import com.pratwhou.pocketcraft.auth.MicrosoftAuthClient
+import com.pratwhou.pocketcraft.auth.RemoteConfigClient
 import com.pratwhou.pocketcraft.data.ConfigStore
 import com.pratwhou.pocketcraft.model.AfkSettings
 import com.pratwhou.pocketcraft.model.ChatLine
@@ -316,6 +317,56 @@ object PocketCraftController {
         }
 
         authClient = MicrosoftAuthClient(cfgStore)
+        startRemoteConfigPolling()
+    }
+
+    private fun startRemoteConfigPolling() {
+        authScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val url = _uiState.value.license.serverUrl.ifBlank { LicenseClient.DEFAULT_LICENSE_SERVER }
+                val fetched = RemoteConfigClient.fetch(url)
+                if (fetched != null) {
+                    _uiState.update { cur ->
+                        val bannerChanged = cur.remoteConfig?.bannerText != fetched.bannerText
+                        cur.copy(
+                            remoteConfig = fetched,
+                            remoteBannerDismissed = if (bannerChanged) false else cur.remoteBannerDismissed
+                        )
+                    }
+                }
+                delay(15 * 60_000L)
+            }
+        }
+    }
+
+    fun dismissRemoteBanner() {
+        _uiState.update { it.copy(remoteBannerDismissed = true) }
+    }
+
+    fun dismissOtaUpdate() {
+        _uiState.update { it.copy(otaUpdateDismissed = true, otaError = null) }
+    }
+
+    fun startOtaUpdate(context: Context) {
+        val url = _uiState.value.remoteConfig?.apkDownloadUrl?.trim().orEmpty()
+        if (url.isBlank()) return
+        if (_uiState.value.otaDownloadProgress != null) return
+        _uiState.update { it.copy(otaDownloadProgress = 0, otaError = null) }
+        authScope.launch(Dispatchers.IO) {
+            val res = RemoteConfigClient.downloadAndInstallApk(context.applicationContext, url) { pct ->
+                _uiState.update { it.copy(otaDownloadProgress = pct) }
+            }
+            if (res.isSuccess) {
+                _uiState.update { it.copy(otaDownloadProgress = null, otaError = null) }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        otaDownloadProgress = null,
+                        otaError = res.exceptionOrNull()?.message ?: "Update download failed"
+                    )
+                }
+            }
+        }
     }
 
     private fun syncServiceState(ctx: Context, keepAlive: Boolean) {

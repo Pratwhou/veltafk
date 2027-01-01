@@ -247,10 +247,26 @@ data class SessionSummary(
     val selected: Boolean = false
 )
 
+data class RemoteAppConfig(
+    val latestVersionCode: Int = 0,
+    val latestVersionName: String = "",
+    val apkDownloadUrl: String = "",
+    val bannerText: String = "",
+    val bannerUrl: String = "",
+    val changelog: String = "",
+    val forceUpdate: Boolean = false,
+    val maintenanceMessage: String = ""
+)
+
 data class PocketCraftUiState(
     val license: LicenseUiState = LicenseUiState(),
     val freeMode: Boolean = false,
     val config: AppConfig = AppConfig(),
+    val remoteConfig: RemoteAppConfig? = null,
+    val remoteBannerDismissed: Boolean = false,
+    val otaUpdateDismissed: Boolean = false,
+    val otaDownloadProgress: Int? = null,
+    val otaError: String? = null,
     val activeSessionId: String? = null,
     val sessions: List<SessionSummary> = emptyList(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,

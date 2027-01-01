@@ -735,6 +735,63 @@ app.delete('/api/admin/keys/:key', requireAdmin, (req, res) => {
   res.json({ deleted: true });
 });
 
+const DEFAULT_REMOTE_CONFIG = {
+  latestVersionCode: 36,
+  latestVersionName: '2.0.5',
+  apkDownloadUrl: '',
+  pcDownloadUrl: '',
+  bannerText: '',
+  bannerUrl: 'https://discord.gg/bFpxf26f',
+  changelog: '6 Live OLED Themes, Floating Glass Dock, Circular Ring AFK Timer, ChatCraft Tools & 1-Tap OTA Updates!',
+  forceUpdate: false,
+  maintenanceMessage: '',
+  updatedAt: 0
+};
+
+app.get('/app-config', (_req, res) => {
+  res.json({
+    ...DEFAULT_REMOTE_CONFIG,
+    ...(db.remoteConfig || {})
+  });
+});
+
+app.post('/api/admin/app-config', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const cur = { ...DEFAULT_REMOTE_CONFIG, ...(db.remoteConfig || {}) };
+  if (b.latestVersionCode !== undefined && Number.isFinite(Number(b.latestVersionCode))) {
+    cur.latestVersionCode = Number(b.latestVersionCode);
+  }
+  if (typeof b.latestVersionName === 'string' && b.latestVersionName.trim()) {
+    cur.latestVersionName = b.latestVersionName.trim();
+  }
+  if (typeof b.apkDownloadUrl === 'string') {
+    cur.apkDownloadUrl = b.apkDownloadUrl.trim() === 'clear' ? '' : b.apkDownloadUrl.trim();
+  }
+  if (typeof b.pcDownloadUrl === 'string') {
+    cur.pcDownloadUrl = b.pcDownloadUrl.trim() === 'clear' ? '' : b.pcDownloadUrl.trim();
+  }
+  if (typeof b.bannerText === 'string') {
+    cur.bannerText = b.bannerText.trim() === 'clear' ? '' : b.bannerText.trim();
+  }
+  if (typeof b.bannerUrl === 'string' && b.bannerUrl.trim()) {
+    cur.bannerUrl = b.bannerUrl.trim();
+  }
+  if (typeof b.changelog === 'string' && b.changelog.trim()) {
+    cur.changelog = b.changelog.trim();
+  }
+  if (typeof b.forceUpdate === 'boolean') {
+    cur.forceUpdate = b.forceUpdate;
+  }
+  if (typeof b.maintenanceMessage === 'string') {
+    cur.maintenanceMessage = b.maintenanceMessage.trim() === 'clear' ? '' : b.maintenanceMessage.trim();
+  }
+  cur.updatedAt = Date.now();
+  db.remoteConfig = cur;
+  recordAudit('APP_CONFIG', null, `Updated live remote config (v${cur.latestVersionName}, banner=${cur.bannerText ? 'ON' : 'OFF'})`);
+  saveDb();
+  res.json({ ok: true, config: cur });
+});
+
 app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });

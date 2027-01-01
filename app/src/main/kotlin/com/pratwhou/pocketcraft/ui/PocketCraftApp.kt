@@ -201,6 +201,54 @@ fun PocketCraftApp() {
                     onOpenThemes = { showThemePicker = true }
                 )
 
+                val liveBanner = state.remoteConfig?.bannerText?.trim().orEmpty()
+                if (liveBanner.isNotEmpty() && !state.remoteBannerDismissed) {
+                    val bannerUrl = state.remoteConfig?.bannerUrl?.trim().orEmpty()
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = bannerUrl.isNotEmpty()) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(bannerUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                        color = c.accentBg,
+                        border = BorderStroke(1.dp, c.accent.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = liveBanner,
+                                color = c.inkPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss banner",
+                                tint = c.inkSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { PocketCraftController.dismissRemoteBanner() }
+                            )
+                        }
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -320,6 +368,66 @@ fun PocketCraftApp() {
             form = form,
             onSelect = { json -> PocketCraftController.submitServerForm(form.formId, json) },
             onDismiss = { PocketCraftController.submitServerForm(form.formId, null) }
+        )
+    }
+
+    val rc = state.remoteConfig
+    if (rc != null &&
+        rc.latestVersionCode > BuildConfig.VERSION_CODE &&
+        rc.apkDownloadUrl.isNotBlank() &&
+        (!state.otaUpdateDismissed || rc.forceUpdate)
+    ) {
+        val dlPct = state.otaDownloadProgress
+        AlertDialog(
+            onDismissRequest = { if (!rc.forceUpdate && dlPct == null) PocketCraftController.dismissOtaUpdate() },
+            containerColor = c.surface1,
+            shape = RoundedCornerShape(16.dp),
+            title = {
+                Text(
+                    text = "Update Available — v${rc.latestVersionName.ifBlank { rc.latestVersionCode.toString() }}",
+                    color = c.inkPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = rc.changelog.ifBlank { "A newer version of VeltLauncher is ready to install. Your servers, accounts, and license key stay untouched." },
+                        color = c.inkSecondary,
+                        fontSize = 12.5.sp
+                    )
+                    if (dlPct != null) {
+                        Text(
+                            text = "Downloading update... $dlPct%",
+                            color = c.accent,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    state.otaError?.let { err ->
+                        Text(text = err, color = c.dangerInk, fontSize = 11.5.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = dlPct == null,
+                    onClick = { PocketCraftController.startOtaUpdate(context) },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.accentInk),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(if (dlPct != null) "Downloading..." else "Update Now", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                if (!rc.forceUpdate && dlPct == null) {
+                    TextButton(onClick = { PocketCraftController.dismissOtaUpdate() }) {
+                        Text("Later", color = c.inkSecondary)
+                    }
+                }
+            }
         )
     }
 }

@@ -599,7 +599,17 @@ export const heavyEngineCommands = [
   new SlashCommandBuilder()
     .setName('deepthink')
     .setDescription('Multi-stage 3-pass AI reasoning (Draft -> Critic -> Final Synthesis)')
-    .addStringOption((o) => o.setName('prompt').setDescription('Complex question or architecture problem').setRequired(true))
+    .addStringOption((o) => o.setName('prompt').setDescription('Complex question or architecture problem').setRequired(true)),
+  new SlashCommandBuilder()
+    .setName('app-config')
+    .setDescription('Owner: Push live in-app banners, maintenance notices, or 1-tap OTA updates without redownload')
+    .addStringOption((o) => o.setName('banner').setDescription('Live in-app banner text (type "clear" to remove)'))
+    .addStringOption((o) => o.setName('banner_url').setDescription('URL opened when tapping the banner'))
+    .addIntegerOption((o) => o.setName('version_code').setDescription('Latest Android versionCode for 1-tap OTA popup'))
+    .addStringOption((o) => o.setName('version_name').setDescription('Latest version label (e.g. 2.0.6)'))
+    .addStringOption((o) => o.setName('apk_url').setDescription('Direct HTTPS APK URL for 1-tap in-app update ("clear" to disable)'))
+    .addStringOption((o) => o.setName('changelog').setDescription('Short update changelog shown in the popup'))
+    .addBooleanOption((o) => o.setName('force_update').setDescription('Require update before dismissing popup'))
 ].map((c) => c.toJSON());
 
 /* ---------------- Init Background Daemons ---------------- */
@@ -669,7 +679,7 @@ export async function handleHeavyOwnerMessage(message) {
 
 export async function handleHeavyEngineCommand(interaction, client) {
   const name = interaction.commandName;
-  if (!['autofix', 'code-audit', 'telemetry', 'sysinfo', 'deepthink'].includes(name)) return false;
+  if (!['autofix', 'code-audit', 'telemetry', 'sysinfo', 'deepthink', 'app-config'].includes(name)) return false;
 
   if (name === 'autofix') {
     if (interaction.user.id !== OWNER_ID) {
@@ -799,6 +809,61 @@ export async function handleHeavyEngineCommand(interaction, client) {
       .setDescription(out)
       .setFooter({ text: 'Pipeline: Draft -> Red-Team Critic -> Final Synthesis' });
     await interaction.editReply({ embeds: [embed] });
+    return true;
+  }
+
+  if (name === 'app-config') {
+    if (interaction.user.id !== OWNER_ID) {
+      await interaction.reply({ content: '🔒 Owner only.', ephemeral: true });
+      return true;
+    }
+    await interaction.deferReply({ ephemeral: true });
+    const licUrl = (process.env.LICENSE_SERVER_URL || 'https://veltafk-license.onrender.com').replace(/\/$/, '');
+    const secret = (process.env.LICENSE_ADMIN_SECRET || '').trim();
+    const payload = {};
+    const banner = interaction.options.getString('banner');
+    const bannerUrl = interaction.options.getString('banner_url');
+    const vCode = interaction.options.getInteger('version_code');
+    const vName = interaction.options.getString('version_name');
+    const apkUrl = interaction.options.getString('apk_url');
+    const changelog = interaction.options.getString('changelog');
+    const forceUpdate = interaction.options.getBoolean('force_update');
+    if (banner !== null) payload.bannerText = banner;
+    if (bannerUrl !== null) payload.bannerUrl = bannerUrl;
+    if (vCode !== null) payload.latestVersionCode = vCode;
+    if (vName !== null) payload.latestVersionName = vName;
+    if (apkUrl !== null) payload.apkDownloadUrl = apkUrl;
+    if (changelog !== null) payload.changelog = changelog;
+    if (forceUpdate !== null) payload.forceUpdate = forceUpdate;
+
+    try {
+      const hasChanges = Object.keys(payload).length > 0;
+      const res = hasChanges
+        ? await fetch(`${licUrl}/api/admin/app-config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
+            body: JSON.stringify(payload)
+          })
+        : await fetch(`${licUrl}/app-config`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      const cfg = data.config || data;
+      const embed = new EmbedBuilder()
+        .setColor(0x22d3a0)
+        .setTitle(hasChanges ? '📡 Live App Config Updated (Zero Redownload)' : '📡 Current Live App Config')
+        .setDescription(
+          [
+            `**Latest Version:** \`v${cfg.latestVersionName}\` (code \`${cfg.latestVersionCode}\`)`,
+            `**Live Banner:** ${cfg.bannerText ? `\`${cfg.bannerText}\`` : '_Off_'}`,
+            `**1-Tap OTA APK URL:** ${cfg.apkDownloadUrl ? `<${cfg.apkDownloadUrl}>` : '_None set_'}`,
+            `**Force Update:** \`${Boolean(cfg.forceUpdate)}\``,
+            `**Changelog:** ${cfg.changelog || '_None_'}`
+          ].join('\n')
+        );
+      await interaction.editReply({ embeds: [embed] });
+    } catch (err) {
+      await interaction.editReply(`❌ Failed to update live app config: ${err.message}`);
+    }
     return true;
   }
 
