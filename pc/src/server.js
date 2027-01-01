@@ -25,7 +25,7 @@ const OWNER_EDITION = process.env.VELT_OWNER_EDITION === '1' || fs.existsSync(pa
 const LICENSE_SERVER_URL = (process.env.LICENSE_SERVER_URL || 'https://veltafk-license.onrender.com').trim().replace(/\/$/, '');
 const DEVICE_ID_PATH = path.join(DATA_DIR, 'device-id.txt');
 const LICENSE_PATH = path.join(DATA_DIR, 'license.json');
-const PC_APP_VERSION = '2.0.4';
+const PC_APP_VERSION = '2.0.5';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(AUTH_CACHE_DIR, { recursive: true });

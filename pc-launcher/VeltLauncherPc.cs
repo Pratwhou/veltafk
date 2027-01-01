@@ -15,10 +15,10 @@ namespace VeltLauncherPc
     internal static class Program
     {
 #if OWNER_EDITION
-        private const string AppVersion = "2.0.4-owner";
+        private const string AppVersion = "2.0.5-owner";
         private const bool IsOwnerEdition = true;
 #else
-        private const string AppVersion = "2.0.4";
+        private const string AppVersion = "2.0.5";
         private const bool IsOwnerEdition = false;
 #endif
         private const string NodeVersion = "v22.14.0";
@@ -62,7 +62,7 @@ namespace VeltLauncherPc
 
                 _tray = new NotifyIcon
                 {
-                    Text = IsOwnerEdition ? "VeltLauncher PC v2.0.4 (Owner)" : "VeltLauncher PC v2.0.4",
+                    Text = IsOwnerEdition ? "VeltLauncher PC v2.0.5 (Owner)" : "VeltLauncher PC v2.0.5",
                     Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application,
                     ContextMenuStrip = menu,
                     Visible = true

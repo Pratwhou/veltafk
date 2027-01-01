@@ -748,7 +748,7 @@ client.once('ready', async () => {
       const g = GUILD_ID ? await client.guilds.fetch(GUILD_ID).catch(() => null) : null;
       const count = g?.memberCount || 0;
       const activities = [
-        { name: count ? `${count} members · VeltLauncher` : 'VeltLauncher v2.0.4', type: ActivityType.Watching },
+        { name: count ? `${count} members · VeltLauncher` : 'VeltLauncher v2.0.5', type: ActivityType.Watching },
         { name: 'Minecraft Java & Bedrock AFK', type: ActivityType.Playing },
         { name: '#support-questions & #tickets', type: ActivityType.Listening }
       ];
