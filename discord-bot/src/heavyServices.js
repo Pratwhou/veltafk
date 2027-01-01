@@ -8,6 +8,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder
 } from 'discord.js';
+import { renderWebsiteHtml } from './webPortal.js';
 
 const OWNER_ID = (process.env.OWNER_ID || '1506397142170861581').trim();
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -296,7 +297,14 @@ export function handleHeavyHttpRequest(req, res, client) {
   const reqPath = (req.url || '/').split('?')[0];
 
   if (req.method === 'GET' && reqPath === '/') {
-    const html = renderPortalHtml(client);
+    const db = readLocalDb();
+    const html = renderWebsiteHtml({
+      client,
+      files: listHostedDownloads(),
+      servers: monitorState.servers,
+      keyCount: Array.isArray(db.keys) ? db.keys.length : 0,
+      shieldEnabled: shieldState.enabled
+    });
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
     return true;
