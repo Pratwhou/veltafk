@@ -364,6 +364,8 @@ function extractToolCall(text) {
   return null;
 }
 
+const OWNER_ACTION_HINT = /\b(mute|unmute|timeout|kick|ban|unban|role|roles|channel|category|dm|message|delete|remove|create|make|add|give|assign|rename|lock|unlock|purge|clear|nick|nickname|move|send|announce|edit|change|slowmode|set|server)\b/i;
+
 export async function handleOwnerServerCommandMessage(message) {
   if (!message.guild || message.author.bot) return false;
   if (!OWNER_ID || message.author.id !== OWNER_ID) return false;
@@ -372,7 +374,9 @@ export async function handleOwnerServerCommandMessage(message) {
   const raw = String(message.content || '').trim();
   const mentionedBot = botId && (raw.startsWith(`<@${botId}>`) || raw.startsWith(`<@!${botId}>`));
   const prefixed = /^(?:bot|velt)[,:\s]+/i.test(raw);
-  if (!mentionedBot && !prefixed) return false;
+  const inSupportQa = /support-questions/i.test(message.channel?.name || '');
+  const looksLikeAction = inSupportQa && OWNER_ACTION_HINT.test(raw);
+  if (!mentionedBot && !prefixed && !looksLikeAction) return false;
 
   const instruction = raw
     .replace(new RegExp(`^<@!?${botId}>\\s*`), '')
