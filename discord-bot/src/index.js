@@ -18,6 +18,12 @@ import {
 } from './githubOwner.js';
 import { callLlmWithFallback } from './llmClient.js';
 import { handleOwnerServerCommandMessage } from './ownerServerAgent.js';
+import {
+  handleHeavyEngineCommand,
+  handleHeavyOwnerMessage,
+  heavyEngineCommands,
+  initHeavyEngine
+} from './heavyEngine.js';
 import { shouldPurgeSupportQa } from './supportQaPurge.js';
 import {
   ActionRowBuilder,
@@ -611,7 +617,7 @@ const commands = [
     .setDescription('[Staff] Remove a member from the current ticket channel')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addUserOption((o) => o.setName('member').setDescription('Member to remove from this ticket').setRequired(true))
-].map((c) => c.toJSON()).concat(allInOneCommands, githubOwnerCommands);
+].map((c) => c.toJSON()).concat(allInOneCommands, githubOwnerCommands, heavyEngineCommands);
 
 const client = new Client({
   intents: [
@@ -780,6 +786,9 @@ client.once('ready', async () => {
 
   // Strict owner-only 🔒│owner-github PR pre-reviewer & command center
   initGithubOwner(client, { licenseApi }).catch((err) => console.error('[GitHubOwner] Init error:', err.message));
+
+  // HeavyEngine: NVMe codebase mirror/indexer, autonomous VeltLauncher bug-fixer, live telemetry & PNG charts
+  initHeavyEngine(client);
 
   // Auto-purge 🤖│support-questions only after 30 minutes of complete inactivity
   // (resets on messages, bot replies, and typing events; preserves the 1st intro embed)
@@ -1365,6 +1374,7 @@ client.on('interactionCreate', async (interaction) => {
     const { commandName, guild } = interaction;
 
     if (await handleAllInOneCommand(interaction, client)) return;
+    if (await handleHeavyEngineCommand(interaction, client)) return;
     if (await handleGithubCommand(interaction)) return;
 
     if (commandName === 'serverinfo') {
@@ -1847,6 +1857,7 @@ client.on('messageCreate', async (message) => {
   }
 
   if (await handleGithubChannelMessage(message, { licenseApi })) return;
+  if (await handleHeavyOwnerMessage(message)) return;
   if (await handleOwnerServerCommandMessage(message)) return;
 
   if (!/support-questions/i.test(chName)) return;
