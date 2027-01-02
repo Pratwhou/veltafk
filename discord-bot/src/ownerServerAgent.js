@@ -18,15 +18,23 @@ function parseDurationMs(raw) {
 }
 
 function parseColor(raw) {
-  if (!raw) return undefined;
-  const hex = String(raw).trim().replace(/^#/, '');
-  if (/^[0-9a-fA-F]{6}$/.test(hex)) return parseInt(hex, 16);
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const s = String(raw).trim().toLowerCase();
+  if (s === 'default' || s === 'reset' || s === 'none' || s === 'clear') return 0;
+  const hex = s.replace(/^#/, '').replace(/^0x/, '');
+  if (/^[0-9a-f]{6}$/.test(hex)) return parseInt(hex, 16);
   const named = {
-    red: 0xe53935, green: 0x47b840, blue: 0x3b82f6, cyan: 0x06b6d4,
-    gold: 0xe8b339, yellow: 0xfacc15, purple: 0xa855f7, pink: 0xec4899,
-    orange: 0xf97316, white: 0xffffff, black: 0x111827, gray: 0x6b7280
+    red: 0xe53935, crimson: 0xf43f5e, 'dark red': 0x991b1b, rose: 0xfb7185,
+    green: 0x47b840, emerald: 0x22d3a0, lime: 0x84cc16, 'neon green': 0x39ff14, 'dark green': 0x166534,
+    blue: 0x3b82f6, 'light blue': 0x38bdf8, sky: 0x38bdf8, 'dark blue': 0x1e3a8a, navy: 0x1e40af,
+    cyan: 0x06b6d4, aqua: 0x22d3ee, teal: 0x14b8a6,
+    gold: 0xe8b339, yellow: 0xfacc15, amber: 0xf59e0b,
+    purple: 0xa855f7, violet: 0x8b5cf6, indigo: 0x818cf8, lavender: 0xc084fc,
+    pink: 0xec4899, magenta: 0xd946ef, 'hot pink': 0xff1493,
+    orange: 0xf97316, coral: 0xff6b6b,
+    white: 0xffffff, black: 0x010101, gray: 0x6b7280, grey: 0x6b7280, silver: 0xcbd5e1, slate: 0x475569
   };
-  return named[hex.toLowerCase()];
+  return named[s];
 }
 
 async function resolveMember(guild, query) {
@@ -119,14 +127,15 @@ Available tools:
 8. discord_ban_member({"target":"user or id","unban":false,"reason":"optional"}) -> Bans or unbans a user.
 9. discord_set_nickname({"target":"user","nickname":"new nick or empty to reset"}) -> Changes a member's nickname.
 10. discord_create_role({"name":"Role Name","color":"#ff0000 or red","hoist":true,"mentionable":true,"permissions":"none|mod|admin"}) -> Creates a role.
-11. discord_edit_role({"role":"name or id","name":"optional","color":"optional","hoist":true,"mentionable":true,"permissions":"optional"}) -> Edits an existing role.
-12. discord_delete_role({"role":"name or id"}) -> Deletes a role.
-13. discord_assign_role({"target":"user","role":"role name or id","action":"add|remove"}) -> Gives or removes a role from a member.
-14. discord_create_channel({"name":"channel-name","type":"text|voice|category","category":"optional category name","topic":"optional","readOnly":false}) -> Creates a channel.
-15. discord_edit_channel({"channel":"name or id or omit for current","name":"optional","topic":"optional","slowmode":0,"locked":true}) -> Edits channel name, topic, slowmode, or locks/unlocks @everyone SendMessages.
-16. discord_delete_channel({"channel":"name or id"}) -> Deletes a channel.
-17. discord_move_channel({"channel":"name or id","category":"category name or id"}) -> Moves a channel under a category.
-18. discord_server_edit({"name":"optional new server name"}) -> Edits server settings.
+11. discord_edit_role({"role":"name or id","name":"optional","color":"hex (#ff00aa), named color (crimson, cyan, gold, indigo, etc.), or reset","hoist":true,"mentionable":true,"permissions":"optional"}) -> Edits an existing role including its color.
+12. discord_set_role_color({"role":"name or id","color":"hex (#ff00aa), named color (red, cyan, gold, purple, neon green, etc.), or reset"}) -> Changes a role's color directly.
+13. discord_delete_role({"role":"name or id"}) -> Deletes a role.
+14. discord_assign_role({"target":"user","role":"role name or id","action":"add|remove"}) -> Gives or removes a role from a member.
+15. discord_create_channel({"name":"channel-name","type":"text|voice|category","category":"optional category name","topic":"optional","readOnly":false}) -> Creates a channel.
+16. discord_edit_channel({"channel":"name or id or omit for current","name":"optional","topic":"optional","slowmode":0,"locked":true}) -> Edits channel name, topic, slowmode, or locks/unlocks @everyone SendMessages.
+17. discord_delete_channel({"channel":"name or id"}) -> Deletes a channel.
+18. discord_move_channel({"channel":"name or id","category":"category name or id"}) -> Moves a channel under a category.
+19. discord_server_edit({"name":"optional new server name"}) -> Edits server settings.
 `;
 
 async function runTool(tool, args, message) {
@@ -200,21 +209,28 @@ async function runTool(tool, args, message) {
     case 'discord_timeout_member': {
       const m = await resolveMember(guild, a.target);
       if (!m) return { ok: false, error: `Member not found: ${a.target}` };
+      if (m.id === OWNER_ID && message.author.id !== OWNER_ID) {
+        return { ok: false, error: 'Cannot moderate the server owner.' };
+      }
       const ms = parseDurationMs(a.duration ?? '10m');
       if (ms === null) return { ok: false, error: `Invalid duration: ${a.duration}` };
+      const actorTag = message.author.id === OWNER_ID ? 'Owner' : `Admin ${message.author.username}`;
       if (ms === 0) {
-        await m.timeout(null, a.reason || 'Unmuted by Owner');
+        await m.timeout(null, a.reason || `Unmuted by ${actorTag}`);
         return { ok: true, user: m.user.username, action: 'unmuted' };
       }
       const capped = Math.min(ms, 28 * 86_400_000);
-      await m.timeout(capped, a.reason || 'Muted by Owner');
+      await m.timeout(capped, a.reason || `Muted by ${actorTag}`);
       return { ok: true, user: m.user.username, action: 'muted', durationMs: capped };
     }
 
     case 'discord_kick_member': {
       const m = await resolveMember(guild, a.target);
       if (!m) return { ok: false, error: `Member not found: ${a.target}` };
-      await m.kick(a.reason || 'Kicked by Owner');
+      if (m.id === OWNER_ID && message.author.id !== OWNER_ID) {
+        return { ok: false, error: 'Cannot kick the server owner.' };
+      }
+      await m.kick(a.reason || `Kicked by ${message.author.username}`);
       return { ok: true, user: m.user.username, action: 'kicked' };
     }
 
@@ -222,13 +238,16 @@ async function runTool(tool, args, message) {
       if (a.unban) {
         const uid = String(a.target || '').replace(/[^0-9]/g, '');
         if (!uid) return { ok: false, error: 'Provide a user ID to unban.' };
-        await guild.members.unban(uid, a.reason || 'Unbanned by Owner');
+        await guild.members.unban(uid, a.reason || `Unbanned by ${message.author.username}`);
         return { ok: true, userId: uid, action: 'unbanned' };
       }
       const m = await resolveMember(guild, a.target);
       const uid = m?.id || String(a.target || '').replace(/[^0-9]/g, '');
       if (!uid) return { ok: false, error: `User not found: ${a.target}` };
-      await guild.members.ban(uid, { reason: a.reason || 'Banned by Owner' });
+      if (uid === OWNER_ID && message.author.id !== OWNER_ID) {
+        return { ok: false, error: 'Cannot ban the server owner.' };
+      }
+      await guild.members.ban(uid, { reason: a.reason || `Banned by ${message.author.username}` });
       return { ok: true, userId: uid, action: 'banned' };
     }
 
@@ -257,14 +276,33 @@ async function runTool(tool, args, message) {
     case 'discord_edit_role': {
       const role = await resolveRole(guild, a.role);
       if (!role) return { ok: false, error: `Role not found: ${a.role}` };
+      if (!role.editable) {
+        return { ok: false, error: `Cannot edit "${role.name}" — move the bot's role above it in Server Settings -> Roles.` };
+      }
       const patch = {};
       if (a.name) patch.name = String(a.name).slice(0, 100);
-      if (a.color) patch.color = parseColor(a.color);
+      if (a.color !== undefined && a.color !== null && a.color !== '') {
+        const parsed = parseColor(a.color);
+        if (parsed === undefined) return { ok: false, error: `Unrecognized color: ${a.color}. Use hex like #ff00aa or a color name.` };
+        patch.color = parsed;
+      }
       if (typeof a.hoist === 'boolean') patch.hoist = a.hoist;
       if (typeof a.mentionable === 'boolean') patch.mentionable = a.mentionable;
       const perms = buildRolePermissions(a.permissions);
       if (perms) patch.permissions = perms;
-      const updated = await role.edit(patch, 'Edited by Owner via Bot');
+      const updated = await role.edit(patch, `Edited by ${message.author.username} via Bot`);
+      return { ok: true, id: updated.id, name: updated.name, color: updated.hexColor };
+    }
+
+    case 'discord_set_role_color': {
+      const role = await resolveRole(guild, a.role);
+      if (!role) return { ok: false, error: `Role not found: ${a.role}` };
+      if (!role.editable) {
+        return { ok: false, error: `Cannot recolor "${role.name}" — move the bot's role above it in Server Settings -> Roles.` };
+      }
+      const parsed = parseColor(a.color);
+      if (parsed === undefined) return { ok: false, error: `Unrecognized color: ${a.color}. Use hex like #ff00aa or a color name.` };
+      const updated = await role.setColor(parsed, `Recolored by ${message.author.username} via Bot`);
       return { ok: true, id: updated.id, name: updated.name, color: updated.hexColor };
     }
 
@@ -364,18 +402,25 @@ function extractToolCall(text) {
   return null;
 }
 
-const OWNER_ACTION_HINT = /\b(mute|unmute|timeout|kick|ban|unban|role|roles|channel|category|dm|message|delete|remove|create|make|add|give|assign|rename|lock|unlock|purge|clear|nick|nickname|move|send|announce|edit|change|slowmode|set|server)\b/i;
+const STAFF_ACTION_HINT = /\b(mute|unmute|timeout|kick|ban|unban|role|roles|color|colour|recolor|recolour|hex|channel|category|dm|message|delete|remove|create|make|add|give|assign|rename|lock|unlock|purge|clear|nick|nickname|move|send|announce|edit|change|slowmode|set|server)\b/i;
+const GITHUB_RESTRICTED_HINT = /\b(github|repo|repos|pull request|\bpr\b|\bprs\b|commit|branch|merge|autofix|codebase|source code|veltlauncher bug|fix.*velt|patch.*velt)\b/i;
 
 export async function handleOwnerServerCommandMessage(message) {
   if (!message.guild || message.author.bot) return false;
-  if (!OWNER_ID || message.author.id !== OWNER_ID) return false;
+
+  const isOwner = Boolean(OWNER_ID && message.author.id === OWNER_ID);
+  const isAdmin = !isOwner && Boolean(message.member?.permissions?.has(PermissionFlagsBits.Administrator));
+  // Normal players (non-owner, non-admin) can NEVER run Discord admin/mod actions
+  if (!isOwner && !isAdmin) return false;
 
   const botId = message.client.user?.id;
   const raw = String(message.content || '').trim();
   const mentionedBot = botId && (raw.startsWith(`<@${botId}>`) || raw.startsWith(`<@!${botId}>`));
   const prefixed = /^(?:bot|velt)[,:\s]+/i.test(raw);
-  const inSupportQa = /support-questions/i.test(message.channel?.name || '');
-  const looksLikeAction = inSupportQa && OWNER_ACTION_HINT.test(raw);
+  const chName = message.channel?.name || '';
+  const inSupportQa = /support-questions/i.test(chName);
+  const inAdminChannel = /\b(admin|staff|mod)\b|admin/i.test(chName) && !/admin-logs|audit-logs/i.test(chName);
+  const looksLikeAction = (inSupportQa || inAdminChannel) && STAFF_ACTION_HINT.test(raw);
   if (!mentionedBot && !prefixed && !looksLikeAction) return false;
 
   const instruction = raw
@@ -384,12 +429,22 @@ export async function handleOwnerServerCommandMessage(message) {
     .trim();
   if (!instruction) return false;
 
+  // Admins have full Discord control, but STRICTLY NO GitHub / VeltLauncher code access
+  if (isAdmin && GITHUB_RESTRICTED_HINT.test(instruction)) {
+    await message.reply('🔒 GitHub, repository, and VeltLauncher code actions are restricted to the server owner. You can use me for any Discord moderation or server editing here!').catch(() => {});
+    return true;
+  }
+
   await message.channel.sendTyping().catch(() => {});
+
+  const roleContext = isOwner
+    ? 'Caller is the SERVER OWNER (unrestricted Discord & GitHub access).'
+    : 'Caller is a SERVER ADMIN (full Discord moderation & server editing access; NO GitHub or code access).';
 
   const messages = [
     {
       role: 'system',
-      content: `${TOOL_SPECS}\nCurrent server: "${message.guild.name}" (ID: ${message.guild.id}). Current channel: #${message.channel.name} (ID: ${message.channel.id}).`
+      content: `${TOOL_SPECS}\n${roleContext}\nCurrent server: "${message.guild.name}" (ID: ${message.guild.id}). Current channel: #${message.channel.name} (ID: ${message.channel.id}).`
     },
     { role: 'user', content: instruction }
   ];

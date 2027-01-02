@@ -642,10 +642,12 @@ export async function handleHeavyOwnerMessage(message) {
 
   const botId = message.client?.user?.id;
   const mentioned = botId && (raw.includes(`<@${botId}>`) || raw.includes(`<@!${botId}>`));
-  const prefixed = /^(?:bot|velt)\s+/i.test(raw);
-  if (!mentioned && !prefixed) return false;
+  const prefixed = /^(?:bot|velt)[,:\s]+/i.test(raw);
+  const chName = message.channel?.name || '';
+  const inControlChannel = /support-questions|admin|staff|owner/i.test(chName) && !/admin-logs|audit-logs/i.test(chName);
+  if (!mentioned && !prefixed && !inControlChannel) return false;
 
-  const cleaned = raw.replace(new RegExp(`<@!?${botId}>`, 'g'), '').replace(/^(?:bot|velt)\s+/i, '').trim();
+  const cleaned = raw.replace(new RegExp(`<@!?${botId}>`, 'g'), '').replace(/^(?:bot|velt)[,:\s]+/i, '').trim();
   if (!/\b(fix|patch|bug|autofix)\b/i.test(cleaned) || !/\b(velt|launcher|app|android|bedrock|java|pc|afk|chat|gui|radar|dpad|theme)\b/i.test(cleaned)) {
     return false;
   }
