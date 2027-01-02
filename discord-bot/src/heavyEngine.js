@@ -376,14 +376,13 @@ export async function runAutonomousBugFix(bugDescription) {
     contextBlock
   ].join('\n');
 
-  const llmRes = await callLlmWithFallback({
-    messages: [
+  const llmRes = await callLlmWithFallback(
+    [
       { role: 'system', content: 'You output strictly valid JSON patches for Kotlin, JavaScript, and C# codebases.' },
       { role: 'user', content: prompt }
     ],
-    maxTokens: 1600,
-    temperature: 0.15
-  });
+    { maxTokens: 1600, temperature: 0.15 }
+  );
 
   const rawText = String(llmRes?.text || llmRes || '');
   const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/i) || rawText.match(/(\{[\s\S]*\})/);
@@ -791,27 +790,27 @@ export async function handleHeavyEngineCommand(interaction, client) {
   if (name === 'deepthink') {
     const q = interaction.options.getString('prompt', true);
     await interaction.deferReply();
-    const draft = await callLlmWithFallback({
-      messages: [
+    const draft = await callLlmWithFallback(
+      [
         { role: 'system', content: 'You are a senior systems architect. Give a thorough first-draft engineering answer.' },
         { role: 'user', content: q }
       ],
-      maxTokens: 900
-    });
-    const critique = await callLlmWithFallback({
-      messages: [
+      { maxTokens: 900 }
+    );
+    const critique = await callLlmWithFallback(
+      [
         { role: 'system', content: 'You are a ruthless red-team reviewer. Identify flaws, edge cases, and missing optimizations in the draft.' },
         { role: 'user', content: `Question: ${q}\n\nDraft:\n${draft?.text || draft}` }
       ],
-      maxTokens: 600
-    });
-    const finalAns = await callLlmWithFallback({
-      messages: [
+      { maxTokens: 600 }
+    );
+    const finalAns = await callLlmWithFallback(
+      [
         { role: 'system', content: 'Synthesize the draft and red-team critique into one crisp, decisive, battle-tested final answer.' },
         { role: 'user', content: `Question: ${q}\n\nDraft:\n${draft?.text || draft}\n\nCritique:\n${critique?.text || critique}` }
       ],
-      maxTokens: 1100
-    });
+      { maxTokens: 1100 }
+    );
     const out = String(finalAns?.text || finalAns || 'No response').slice(0, 3900);
     const embed = new EmbedBuilder()
       .setColor(0xa855f7)

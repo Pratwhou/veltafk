@@ -401,9 +401,16 @@ async function tryOpenAiCompatible({
 }
 
 export async function callLlmWithFallback(
-  messages,
-  { maxTokens = 2048, temperature = 0.4, timeoutMs = 20000, fetchImpl = fetch, env = process.env } = {}
+  messagesInput,
+  optionsInput = {}
 ) {
+  let messages = messagesInput;
+  let opts = optionsInput || {};
+  if (!Array.isArray(messagesInput) && messagesInput && Array.isArray(messagesInput.messages)) {
+    messages = messagesInput.messages;
+    opts = { ...messagesInput, ...opts };
+  }
+  const { maxTokens = 2048, temperature = 0.4, timeoutMs = 20000, fetchImpl = fetch, env = process.env } = opts;
   const diagnostics = [];
   let configuredCount = 0;
 

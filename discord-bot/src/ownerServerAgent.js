@@ -463,7 +463,7 @@ export async function handleOwnerServerCommandMessage(message) {
   let executedCount = 0;
   let nudged = false;
   for (let step = 0; step < 8; step++) {
-    const res = await callLlmWithFallback({ messages, maxTokens: 900, temperature: 0.15 });
+    const res = await callLlmWithFallback(messages, { maxTokens: 900, temperature: 0.15 });
     if (!res?.text) {
       const diag = Array.isArray(res?.diagnostics) && res.diagnostics.length
         ? res.diagnostics.slice(0, 3).join('; ')
