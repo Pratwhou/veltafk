@@ -130,13 +130,14 @@ Available tools:
 10. discord_create_role({"name":"Role Name","color":"#ff0000 or red","hoist":true,"mentionable":true,"permissions":"none|mod|admin"}) -> Creates a role.
 11. discord_edit_role({"role":"name or id","name":"optional","color":"hex (#ff00aa), named color (crimson, cyan, gold, indigo, etc.), or reset","hoist":true,"mentionable":true,"permissions":"optional"}) -> Edits an existing role including its color.
 12. discord_set_role_color({"role":"name or id","color":"hex (#ff00aa), named color (red, cyan, gold, purple, neon green, etc.), or reset"}) -> Changes a role's color directly.
-13. discord_delete_role({"role":"name or id"}) -> Deletes a role.
-14. discord_assign_role({"target":"user","role":"role name or id","action":"add|remove"}) -> Gives or removes a role from a member.
-15. discord_create_channel({"name":"channel-name","type":"text|voice|category","category":"optional category name","topic":"optional","readOnly":false}) -> Creates a channel.
-16. discord_edit_channel({"channel":"name or id or omit for current","name":"optional","topic":"optional","slowmode":0,"locked":true}) -> Edits channel name, topic, slowmode, or locks/unlocks @everyone SendMessages.
-17. discord_delete_channel({"channel":"name or id"}) -> Deletes a channel.
-18. discord_move_channel({"channel":"name or id","category":"category name or id"}) -> Moves a channel under a category.
-19. discord_server_edit({"name":"optional new server name"}) -> Edits server settings.
+13. discord_set_role_position({"role":"role to move","above":"optional role name/id to place above","below":"optional role name/id to place below","position":"optional numeric position"}) -> Moves a role higher or lower in the hierarchy so its color/hoist shows over other roles. (In Discord, a member's displayed name color ALWAYS comes from their highest positioned colored role!)
+14. discord_delete_role({"role":"name or id"}) -> Deletes a role.
+15. discord_assign_role({"target":"user","role":"role name or id","action":"add|remove"}) -> Gives or removes a role from a member.
+16. discord_create_channel({"name":"channel-name","type":"text|voice|category","category":"optional category name","topic":"optional","readOnly":false}) -> Creates a channel.
+17. discord_edit_channel({"channel":"name or id or omit for current","name":"optional","topic":"optional","slowmode":0,"locked":true}) -> Edits channel name, topic, slowmode, or locks/unlocks @everyone SendMessages.
+18. discord_delete_channel({"channel":"name or id"}) -> Deletes a channel.
+19. discord_move_channel({"channel":"name or id","category":"category name or id"}) -> Moves a channel under a category.
+20. discord_server_edit({"name":"optional new server name"}) -> Edits server settings.
 `;
 
 async function runTool(tool, args, message) {
@@ -159,7 +160,7 @@ async function runTool(tool, args, message) {
           .filter((r) => r.id !== guild.id)
           .sort((x, y) => y.position - x.position)
           .slice(0, 40)
-          .map((r) => ({ id: r.id, name: r.name, color: r.hexColor }))
+          .map((r) => ({ id: r.id, name: r.name, position: r.position, color: r.hexColor, editable: r.editable }))
       };
     }
 
@@ -305,6 +306,34 @@ async function runTool(tool, args, message) {
       if (parsed === undefined) return { ok: false, error: `Unrecognized color: ${a.color}. Use hex like #ff00aa or a color name.` };
       const updated = await role.setColor(parsed, `Recolored by ${message.author.username} via Bot`);
       return { ok: true, id: updated.id, name: updated.name, color: updated.hexColor };
+    }
+
+    case 'discord_set_role_position': {
+      const role = await resolveRole(guild, a.role);
+      if (!role) return { ok: false, error: `Role not found: ${a.role}` };
+      if (!role.editable) {
+        return { ok: false, error: `Cannot move "${role.name}" — drag the bot's role above it in Server Settings -> Roles.` };
+      }
+      const botMaxPos = Math.max(1, (guild.members.me?.roles?.highest?.position || 1) - 1);
+      let targetPos = typeof a.position === 'number' ? Math.floor(a.position) : null;
+      if (a.above) {
+        const ref = await resolveRole(guild, a.above);
+        if (!ref) return { ok: false, error: `Reference role not found: ${a.above}` };
+        if (ref.position >= botMaxPos) {
+          return { ok: false, error: `Cannot place "${role.name}" above "${ref.name}" (pos ${ref.position}) because the bot's highest role is at pos ${botMaxPos + 1}. Drag the bot's role higher in Server Settings -> Roles.` };
+        }
+        targetPos = role.position < ref.position ? ref.position : ref.position + 1;
+      } else if (a.below) {
+        const ref = await resolveRole(guild, a.below);
+        if (!ref) return { ok: false, error: `Reference role not found: ${a.below}` };
+        targetPos = Math.max(1, role.position > ref.position ? ref.position : ref.position - 1);
+      }
+      if (targetPos === null || !Number.isFinite(targetPos)) {
+        return { ok: false, error: 'Specify "above", "below", or numeric "position".' };
+      }
+      const clamped = Math.max(1, Math.min(botMaxPos, targetPos));
+      const updated = await role.setPosition(clamped, { reason: `Reordered by ${message.author.username} via Bot` });
+      return { ok: true, id: updated.id, name: updated.name, newPosition: updated.position, color: updated.hexColor };
     }
 
     case 'discord_delete_role': {
