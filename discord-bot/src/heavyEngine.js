@@ -377,8 +377,10 @@ export async function runAutonomousBugFix(bugDescription) {
   ].join('\n');
 
   const llmRes = await callLlmWithFallback({
-    systemPrompt: 'You output strictly valid JSON patches for Kotlin, JavaScript, and C# codebases.',
-    userPrompt: prompt,
+    messages: [
+      { role: 'system', content: 'You output strictly valid JSON patches for Kotlin, JavaScript, and C# codebases.' },
+      { role: 'user', content: prompt }
+    ],
     maxTokens: 1600,
     temperature: 0.15
   });
@@ -790,18 +792,24 @@ export async function handleHeavyEngineCommand(interaction, client) {
     const q = interaction.options.getString('prompt', true);
     await interaction.deferReply();
     const draft = await callLlmWithFallback({
-      systemPrompt: 'You are a senior systems architect. Give a thorough first-draft engineering answer.',
-      userPrompt: q,
+      messages: [
+        { role: 'system', content: 'You are a senior systems architect. Give a thorough first-draft engineering answer.' },
+        { role: 'user', content: q }
+      ],
       maxTokens: 900
     });
     const critique = await callLlmWithFallback({
-      systemPrompt: 'You are a ruthless red-team reviewer. Identify flaws, edge cases, and missing optimizations in the draft.',
-      userPrompt: `Question: ${q}\n\nDraft:\n${draft?.text || draft}`,
+      messages: [
+        { role: 'system', content: 'You are a ruthless red-team reviewer. Identify flaws, edge cases, and missing optimizations in the draft.' },
+        { role: 'user', content: `Question: ${q}\n\nDraft:\n${draft?.text || draft}` }
+      ],
       maxTokens: 600
     });
     const finalAns = await callLlmWithFallback({
-      systemPrompt: 'Synthesize the draft and red-team critique into one crisp, decisive, battle-tested final answer.',
-      userPrompt: `Question: ${q}\n\nDraft:\n${draft?.text || draft}\n\nCritique:\n${critique?.text || critique}`,
+      messages: [
+        { role: 'system', content: 'Synthesize the draft and red-team critique into one crisp, decisive, battle-tested final answer.' },
+        { role: 'user', content: `Question: ${q}\n\nDraft:\n${draft?.text || draft}\n\nCritique:\n${critique?.text || critique}` }
+      ],
       maxTokens: 1100
     });
     const out = String(finalAns?.text || finalAns || 'No response').slice(0, 3900);

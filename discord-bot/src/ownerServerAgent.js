@@ -393,12 +393,22 @@ async function runTool(tool, args, message) {
 function extractToolCall(text) {
   const clean = String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fenced = clean.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : clean;
-  if (!candidate.startsWith('{')) return null;
-  try {
-    const parsed = JSON.parse(candidate);
-    if (parsed && typeof parsed.tool === 'string') return parsed;
-  } catch {}
+  const candidates = [];
+  if (fenced) candidates.push(fenced[1].trim());
+  if (clean.startsWith('{')) candidates.push(clean);
+  const firstBrace = clean.indexOf('{"tool"');
+  const firstBraceSpaced = firstBrace === -1 ? clean.indexOf('{ "tool"') : firstBrace;
+  const idx = firstBrace !== -1 ? firstBrace : firstBraceSpaced;
+  if (idx !== -1) {
+    const lastBrace = clean.lastIndexOf('}');
+    if (lastBrace > idx) candidates.push(clean.slice(idx, lastBrace + 1));
+  }
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (parsed && typeof parsed.tool === 'string') return parsed;
+    } catch {}
+  }
   return null;
 }
 
@@ -450,27 +460,46 @@ export async function handleOwnerServerCommandMessage(message) {
   ];
 
   let finalReply = '';
+  let executedCount = 0;
+  let nudged = false;
   for (let step = 0; step < 8; step++) {
     const res = await callLlmWithFallback({ messages, maxTokens: 900, temperature: 0.15 });
-    const text = String(res?.text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    if (!res?.text) {
+      const diag = Array.isArray(res?.diagnostics) && res.diagnostics.length
+        ? res.diagnostics.slice(0, 3).join('; ')
+        : 'All AI providers returned empty response';
+      finalReply = `⚠️ Could not execute action — AI provider error: \`${diag.slice(0, 300)}\``;
+      break;
+    }
+    const text = String(res.text).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     const call = extractToolCall(text);
     if (!call) {
-      finalReply = text || 'Done.';
+      if (executedCount === 0 && !nudged && STAFF_ACTION_HINT.test(instruction)) {
+        nudged = true;
+        messages.push({ role: 'assistant', content: text });
+        messages.push({
+          role: 'user',
+          content: 'You have NOT executed any tool yet. Do NOT say Done. Respond ONLY with a ```json {"tool":"...","args":{...}} ``` block to actually perform the requested Discord action.'
+        });
+        continue;
+      }
+      finalReply = text || (executedCount > 0 ? 'Done.' : '⚠️ No action was executed.');
       break;
     }
     let result;
     try {
       result = await runTool(call.tool, call.args, message);
+      if (result?.ok) executedCount++;
     } catch (err) {
       result = { ok: false, error: err?.message || String(err) };
     }
     messages.push({ role: 'assistant', content: text });
     messages.push({
       role: 'user',
-      content: `Tool \`${call.tool}\` result:\n\`\`\`json\n${JSON.stringify(result).slice(0, 4000)}\n\`\`\`\nCall another tool if more steps remain, otherwise reply concisely to the owner.`
+      content: `Tool \`${call.tool}\` result:\n\`\`\`json\n${JSON.stringify(result).slice(0, 4000)}\n\`\`\`\nCall another tool if more steps remain, otherwise reply concisely confirming the exact change (or the exact error if ok=false).`
     });
   }
 
-  await message.reply({ content: (finalReply || 'Done.').slice(0, 1950) }).catch(() => {});
+  await message.reply({ content: (finalReply || (executedCount > 0 ? 'Done.' : '⚠️ Could not complete action.')).slice(0, 1950) }).catch(() => {});
   return true;
 }
