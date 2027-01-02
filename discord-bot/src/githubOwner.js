@@ -1731,9 +1731,23 @@ async function tryLocalSidekickFallback(content, { client, guild }) {
   return null;
 }
 
+const OWNER_GH_ANYWHERE_RE = /\b(github|pull request|\bpr\b|\bprs\b|repo|repos|commit|commits|branch|merge|codebase|issue|issues|autofix|patch|veltafk|mineflayer|clauseradar|review.*pr|fix.*pr|pr.*change|change.*pr)\b/i;
+
 export async function handleGithubChannelMessage(message, deps = {}) {
   if (deps.licenseApi) injectedLicenseApi = deps.licenseApi;
-  if (!isOwnerGithubChannel(message.channel)) return false;
+  const inDedicatedGh = isOwnerGithubChannel(message.channel);
+  if (!inDedicatedGh) {
+    if (!isStrictOwner(message.author.id)) return false;
+    const chName = message.channel?.name || '';
+    const inControlCh = /support-questions|admin|staff|owner/i.test(chName) && !/admin-logs|audit-logs/i.test(chName);
+    const txt = String(message.content || '').trim();
+    const botId = message.client?.user?.id;
+    const mentioned = botId && (txt.includes(`<@${botId}>`) || txt.includes(`<@!${botId}>`));
+    const hasRecentGhThread = sidekickHistory.has(message.channel.id) && /\b(fix|change|update|merge|approve|close|push|yes|do it|retry|pr)\b/i.test(txt);
+    if (!((inControlCh || mentioned) && (OWNER_GH_ANYWHERE_RE.test(txt) || hasRecentGhThread))) {
+      return false;
+    }
+  }
 
   if (!isStrictOwner(message.author.id)) {
     await message.delete().catch(() => {});

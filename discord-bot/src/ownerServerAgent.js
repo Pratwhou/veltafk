@@ -115,6 +115,7 @@ To call a tool, respond ONLY with a JSON block in this exact format:
 {"tool":"<tool_name>","args":{...}}
 \`\`\`
 When finished (no more tools needed), respond in concise plain text confirming what you did.
+CRITICAL RULE: NEVER call discord_send_message to echo, repeat, or paraphrase what the user just said into the current channel. Only call discord_send_message if the user explicitly asks you to post/send/announce a specific message to a channel. If the user is just chatting, complaining, or asking a question, reply directly in plain text with NO tool call.
 
 Available tools:
 1. discord_server_overview({}) -> Lists channels, categories, roles & member count.
@@ -444,8 +445,25 @@ export async function handleOwnerServerCommandMessage(message) {
     await message.reply('🔒 GitHub, repository, and VeltLauncher code actions are restricted to the server owner. You can use me for any Discord moderation or server editing here!').catch(() => {});
     return true;
   }
+  // Never hijack Owner's GitHub/PR/coding messages into Discord server tools
+  if (isOwner && GITHUB_RESTRICTED_HINT.test(instruction)) {
+    return false;
+  }
 
   await message.channel.sendTyping().catch(() => {});
+
+  // Pull recent channel messages so follow-ups ("fix it", "undo that", "make it red") have full context
+  let recentContext = '';
+  try {
+    const recent = await message.channel.messages.fetch({ limit: 8, before: message.id });
+    const ordered = [...recent.values()].reverse();
+    if (ordered.length > 0) {
+      recentContext = ordered
+        .map((m) => `${m.author.bot ? 'Bot' : m.author.username}: ${(m.content || m.embeds?.[0]?.description || '').slice(0, 220)}`)
+        .filter((l) => !l.endsWith(': '))
+        .join('\n');
+    }
+  } catch {}
 
   const roleContext = isOwner
     ? 'Caller is the SERVER OWNER (unrestricted Discord & GitHub access).'
@@ -454,7 +472,7 @@ export async function handleOwnerServerCommandMessage(message) {
   const messages = [
     {
       role: 'system',
-      content: `${TOOL_SPECS}\n${roleContext}\nCurrent server: "${message.guild.name}" (ID: ${message.guild.id}). Current channel: #${message.channel.name} (ID: ${message.channel.id}).`
+      content: `${TOOL_SPECS}\n${roleContext}\nCurrent server: "${message.guild.name}" (ID: ${message.guild.id}). Current channel: #${message.channel.name} (ID: ${message.channel.id}).${recentContext ? `\n\nRecent messages in this channel for context:\n${recentContext}` : ''}`
     },
     { role: 'user', content: instruction }
   ];
