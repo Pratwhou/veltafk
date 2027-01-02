@@ -12,9 +12,10 @@ const DEFAULT_GROQ_MODELS = [
   'openai/gpt-oss-20b'
 ];
 const DEFAULT_GEMINI_MODELS = [
-  'gemini-2.5-flash',
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite-preview',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash'
+  'gemini-2.5-flash'
 ];
 const DEFAULT_OPENROUTER_MODELS = [
   'openrouter/free',
@@ -307,11 +308,12 @@ async function tryGemini({ messages, maxTokens, temperature, timeoutMs, fetchImp
   for (const model of models) {
     try {
       const res = await fetchImpl(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
             'User-Agent': 'VeltLauncher-Discord-Bot/1.6'
           },
           signal: AbortSignal.timeout(timeoutMs),
@@ -415,8 +417,8 @@ export async function callLlmWithFallback(
   let configuredCount = 0;
 
   const attempts = [
-    () => tryGroq({ messages, maxTokens, temperature, timeoutMs, fetchImpl, env, diagnostics }),
     () => tryGemini({ messages, maxTokens, temperature, timeoutMs, fetchImpl, env, diagnostics }),
+    () => tryGroq({ messages, maxTokens, temperature, timeoutMs, fetchImpl, env, diagnostics }),
     () =>
       tryOpenAiCompatible({
         provider: 'openrouter',
