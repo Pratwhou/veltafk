@@ -159,6 +159,8 @@ import java.util.Date
 import java.util.Locale
 
 private enum class NavTab(val label: String, val icon: ImageVector) {
+    // Placeholder for actual enum values
+}
     CONNECT("SERVERS", Icons.Rounded.Dns),
     CHAT("CHAT", Icons.Rounded.ChatBubbleOutline),
     CONTROLS("MAP", Icons.Rounded.Explore),
